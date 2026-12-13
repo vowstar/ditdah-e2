@@ -15,13 +15,16 @@ Its three-stage pipeline combines branch prediction, accelerated multiplication 
 
 Nominal STA: TT, 0.75 V, 25 °C, extracted RC, SI off. CoreMark: GCC 15.3 `-O3`, ten RTL iterations, one-cycle local SRAM.
 
+## Microarchitecture
+
+[![DitDah-E2 three-stage RV32IMAC core, local SRAM, atomic endpoint, debug and AXI4-Lite platform architecture](doc/ditdah_e2_microarchitecture.drawio.svg)](doc/microarchitecture.md)
+
 | Instruction configuration | ISA string |
 | --- | --- |
 | Default | `RV32IMC_Zicntr_Zicsr_Zifencei` |
 | All instruction options | `RV32IMAC_Zicntr_Zicsr_Zifencei_Zba_Zbb_Zbs` |
 
-Use the `ilp32` ABI. For GCC, use the lowercase ISA string with `-march` and `-mabi=ilp32`.
-Privilege modes, PMP and Debug are configured separately from the ISA string.
+Compile with `-mabi=ilp32` and the lowercase `-march` ISA string; privilege modes, PMP and Debug are configured separately.
 
 | Option | Default | Capability |
 | --- | --- | --- |
@@ -48,18 +51,15 @@ nix develop .
 make rtl
 ```
 
-The Nix lock pins Zaozi, CIRCT and software tools. Generated RTL and its configuration/source/tool manifest are in `result/rtl/`.
-Supply options in a JSON file; `resetVector` defaults to zero and requires halfword alignment with C, otherwise word alignment.
+The Nix lock pins Zaozi, CIRCT and software tools; generated RTL and manifests land in `result/rtl/`. Supply JSON options (`resetVector` defaults to zero, halfword-aligned with C or word-aligned otherwise):
 
 ```sh
 printf '%s\n' '{"branchPrediction":false}' > result/no-prediction.json
 python3 scripts/build_rtl.py --config result/no-prediction.json --output result/no-prediction-rtl
 ```
 
-The core exposes separate instruction and data request/response ports, plus a separate system bus master when SBA is enabled.
-`DitDahE2Platform` connects these to console/timer devices and AXI4-Lite memory; it requires A disabled.
-Optional local SRAM banks share storage across instruction, data, Debug and SBA access.
-`DitDahE2AtomicPlatform` requires A enabled and serializes all SRAM writers through the shared atomic endpoint, including SBA and external competitors.
+The core exposes separate instruction and data ports, plus an optional SBA master; platform tops expose standard Clock, Reset, AMBA AXI4-Lite, Interrupt, JTAG and Pulse protocol boundaries.
+`DitDahE2Platform` (A disabled) connects to console/timer devices, optional shared local ITCM/DTCM SRAM banks and AXI4-Lite memory; `DitDahE2AtomicPlatform` (A enabled) serializes all SRAM writers, SBA and external competitors through the shared atomic endpoint.
 
 ```sh
 make platform PLATFORM_OUTPUT=result/platform
@@ -67,6 +67,7 @@ python3 scripts/build_platform_block.py --platform-build result/platform/design 
 make platform PLATFORM_MAP=platform-local.json PLATFORM_OUTPUT=result/local-platform
 printf '%s\n' '{"enableA":true}' > result/atomic.json
 make atomic-platform CONFIG=result/atomic.json PLATFORM_OUTPUT=result/atomic
+make syntheke-platform
 make software
 ```
 
@@ -80,11 +81,8 @@ make verify-compliance
 make verify-signoff
 ```
 
-Verification combines independent instruction models, protocol checks, formal checks and OpenOCD/GDB sessions.
-`make verify-axi-ordering` checks faults and FENCE.I under concurrent AXI traffic.
-`make verify-sba`, `make verify-local-memory` and `make verify-local-platform` cover Debug and local memory.
-[Architectural tests](test/test_isa/README.md) describe ISA profiles; `make verify-sail` checks instruction events and signatures.
-[Verification scope](doc/microarchitecture.md#verification-scope) records assumptions and commercial proof targets.
+Verification combines independent instruction models, protocol and formal checks, and OpenOCD/GDB sessions; `make verify-axi-ordering` checks faults and `FENCE.I` under concurrent AXI traffic, while `make verify-syntheke`, `make verify-sba`, `make verify-local-memory` and `make verify-local-platform` cover Syntheke, Debug and local memory.
+[Architectural tests](test/test_isa/README.md) describe ISA profiles (`make verify-sail` checks events and signatures), and [Verification scope](doc/microarchitecture.md#verification-scope) records assumptions and commercial proof targets.
 
 ## License
 
