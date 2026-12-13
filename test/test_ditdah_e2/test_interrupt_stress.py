@@ -114,7 +114,7 @@ class InterruptStressTests(unittest.TestCase):
 
     def test_wake_mutant_changes_local_mask_and_requires_one_match(self):
         original = "wire waking = sleeping_0 & localWake;"
-        self.assertIn("interrupts_software | interrupts_timer | interrupts_external", masked_wake_mutant(original))
+        self.assertIn("msip_lines | mtip_lines | meip_lines", masked_wake_mutant(original))
         for text in ("", original + original):
             with self.assertRaisesRegex(AssertionError, "no longer matches"):
                 masked_wake_mutant(text)

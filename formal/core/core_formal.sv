@@ -40,6 +40,10 @@ module core_formal(input clock);
   wire [31:0] dmi_response_bits_data;
   wire [1:0] dmi_response_bits_status;
   DitDahE2 dut (
+    .clock_clock(clock), .reset_reset(reset),
+    .msip_lines(interrupts_software), .mtip_lines(interrupts_timer), .meip_lines(interrupts_external),
+    .status_sleeping(sleeping), .status_loadUse(loadUse), .status_forward(forward),
+    .status_redirect(redirect), .status_memoryWait(memoryWait),
     .retire_order(), .retire_length(), .retire_insn(),
     .retire_intr(), .retire_rs1(), .retire_rs1Data(),
     .retire_rs2(), .retire_rs2Data(), .retire_memoryReadMask(),

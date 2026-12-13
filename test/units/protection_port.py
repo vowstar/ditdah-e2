@@ -244,6 +244,7 @@ def digest(path):
 
 def build(output):
     names = ["ditdah_e2/src/Parameters.scala", "ditdah_e2/src/Interfaces.scala",
+             "ditdah_e2/src/protocols/StandardProtocols.scala",
              "ditdah_e2/src/MemoryProtection.scala", "test/units/protection_port.py", "test/units/test_protection_port.py",
              "flake.nix", "flake.lock"]
     names += [str(path.relative_to(ROOT)) for path in sorted((ROOT / "nix").glob("*.nix"))]
@@ -263,8 +264,7 @@ def build(output):
               "toolHashes": {name: digest(Path(shutil.which(name))) for name in
                              ("elaborate-ditdah-e2", "firld", "firtool", "iverilog", "vvp")},
               "firtool": subprocess.check_output(["firtool", "--version"], text=True).strip()}
-    scratch = "/data/tmp" if os.access("/data/tmp", os.W_OK) else None
-    with tempfile.TemporaryDirectory(prefix="ditdah-e2-protection-build-", dir=scratch) as directory:
+    with tempfile.TemporaryDirectory(prefix="ditdah-e2-protection-build-") as directory:
         work = Path(directory)
         (work / "src").mkdir()
         for name, value in contents.items():

@@ -25,7 +25,7 @@ else:
 SCHEMA = "ditdah-e2.debug-program-core.v2"
 INITIAL_STATE = {
     "initialStateProfile": "source-cold-reset122",
-    "resetExpressionSha256": "5b2e97475a16de82ba99191cdba519beded49bc010b4b4164e0dd277a34211ad",
+    "resetExpressionSha256": "5badf1c242e86925555309925ccd66a82ed41f7d4816587f1b63b45998fcf7c9",
     "resetFactCount": 122,
     "resetGprCount": 31,
     "addedResetFacts": 42,

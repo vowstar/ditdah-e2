@@ -50,7 +50,7 @@ def observer(rtl, top, atomic_enabled):
         declarations.append(f"output {'[' + str(width - 1) + ':0] ' if width > 1 else ''}{name}")
         assignments.append(f"assign {name} = dut.platform.core.systemBus_{field};")
     declarations += ["output o_systemReset", "output o_clear"]
-    assignments += ["assign o_systemReset = dut.platform.core.systemReset;",
+    assignments += ["assign o_systemReset = dut.platform.core.systemReset_reset;",
                     "assign o_clear = " + ("dut.platform.core.reservationClear;" if atomic_enabled else "1'b0;")]
     return (NOTICE + "module SbaPlatformBench(" + ports[1] + ",\n" +
             ",\n".join(declarations) + ");\n" + top + " dut(.*);\n" +

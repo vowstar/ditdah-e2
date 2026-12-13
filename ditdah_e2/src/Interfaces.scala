@@ -2,19 +2,26 @@
 // SPDX-License-Identifier: MIT
 package ditdah_e2
 
+import com.vowstar.ditdah.protocol.*
+import me.jiuyang.stdlib.*
 import me.jiuyang.zaozi.*
 import me.jiuyang.zaozi.default.{*, given}
 import me.jiuyang.zaozi.reftpe.*
 import me.jiuyang.zaozi.valuetpe.*
 
+object DitDahE2LayerSchema:
+  val formalLayer: Layer = Layer(
+    "Formal",
+    Seq(Layer("Safety"), Layer("Assume"), Layer("Cover"), Layer("Liveness"))
+  )
+
 class UnitLayers(p: Parameters) extends LayerInterface(p):
-  def layers = Seq.empty
+  def layers = if p.enableFormalLayers then Seq(DitDahE2LayerSchema.formalLayer) else Seq.empty
 class UnitProbe(p: Parameters) extends DVBundle[Parameters, UnitLayers](p)
 
-class Channel[T <: Data](payload: T) extends Bundle:
-  val valid = Aligned(Bool())
-  val ready = Flipped(Bool())
-  val bits = Aligned(payload)
+class CoreLayers(p: Parameters) extends LayerInterface(p):
+  def layers = if p.enableFormalLayers then Seq(DitDahE2LayerSchema.formalLayer) else Seq.empty
+class CoreProbe(p: Parameters) extends DVBundle[Parameters, CoreLayers](p)
 
 class DmiRequest extends Bundle:
   val address = Aligned(UInt(7))
@@ -26,8 +33,8 @@ class DmiResponse extends Bundle:
   val status = Aligned(UInt(2))
 
 class DmiPort extends Bundle:
-  val request = Aligned(new Channel(new DmiRequest))
-  val response = Flipped(new Channel(new DmiResponse))
+  val request = Aligned(Decoupled(new DmiRequest))
+  val response = Flipped(Decoupled(new DmiResponse))
 
 class MemoryRequest extends Bundle:
   val address = Aligned(UInt(32))
@@ -43,13 +50,25 @@ class MemoryResponse extends Bundle:
   val fault = Aligned(Bool())
 
 class MemoryPort extends Bundle:
-  val request = Aligned(new Channel(new MemoryRequest))
-  val response = Flipped(new Channel(new MemoryResponse))
+  val request = Aligned(Decoupled(new MemoryRequest))
+  val response = Flipped(Decoupled(new MemoryResponse))
 
 class InterruptLevels extends Bundle:
   val software = Aligned(Bool())
   val timer = Aligned(Bool())
   val external = Aligned(Bool())
+
+class CoreStatus extends Bundle:
+  val sleeping = Aligned(Bool())
+  val loadUse = Aligned(Bool())
+  val forward = Aligned(Bool())
+  val redirect = Aligned(Bool())
+  val memoryWait = Aligned(Bool())
+
+class TimerStatus extends Bundle:
+  val timeValue = Aligned(UInt(64))
+  val timerInterrupt = Aligned(Bool())
+  val softwareInterrupt = Aligned(Bool())
 
 class InterruptEvent extends Bundle:
   val valid = Aligned(Bool())
@@ -194,17 +213,19 @@ class FetchIO(p: Parameters) extends HWBundle(p):
   val pause = Flipped(Bool())
   val idle = Aligned(Bool())
   val memory = Aligned(new MemoryPort)
-  val output = Aligned(new Channel(new Instruction))
+  val output = Aligned(Decoupled(new Instruction))
 
 class CoreIO(p: Parameters) extends HWBundle(p):
-  val clock = Flipped(Clock())
-  val reset = Flipped(Reset())
+  val clock = Flipped(new ClockBundle)
+  val reset = Flipped(new ResetBundle)
   val dmi = Option.when(p.enableDebug && !p.enableJtag)(Flipped(new DmiPort))
-  val jtag = Option.when(p.enableJtag)(Aligned(new JtagPort))
-  val systemReset = Option.when(p.enableDebug)(Aligned(Bool()))
+  val jtag = Option.when(p.enableJtag)(Flipped(new JtagBundle))
+  val systemReset = Option.when(p.enableDebug)(Aligned(new ResetBundle))
   val reservationClear = Option.when(p.enableA)(Aligned(Bool()))
   val dataDebug = Option.when(p.enableA)(Aligned(Bool()))
-  val interrupts = Flipped(new InterruptLevels)
+  val msip = Flipped(new IrqLinesBundle(1))
+  val mtip = Flipped(new IrqLinesBundle(1))
+  val meip = Flipped(new IrqLinesBundle(1))
   val timeValue = Flipped(UInt(64))
   val instruction = Aligned(new MemoryPort)
   val data = Aligned(new MemoryPort)
@@ -213,8 +234,4 @@ class CoreIO(p: Parameters) extends HWBundle(p):
   val debugExecution = Option.when(p.enableDebug)(Aligned(new InjectedRetirement))
   val interrupt = Aligned(new InterruptEvent)
   val mulDiv = Aligned(new ArithmeticActivity)
-  val sleeping = Aligned(Bool())
-  val loadUse = Aligned(Bool())
-  val forward = Aligned(Bool())
-  val redirect = Aligned(Bool())
-  val memoryWait = Aligned(Bool())
+  val status = Aligned(new CoreStatus)

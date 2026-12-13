@@ -566,10 +566,10 @@ def mutate_copy(source, destination, name):
     else:
         path = destination / "DitDahE2.sv"
         if name == "multiply-start":
-            target = (r"& ~eligibleInterrupt & ~sleeping_0 & ~x_fault"
+            target = (r"(& ~eligibleInterrupt & ~sleeping(?:_\d+)? & ~x_fault)"
                       r"( & ~_debug_core_stop| & \(~_debug_core_stop \| xInjected\))"
                       r"\n    & ~_csr_trigger_matched;")
-            replacement = r"& ~eligibleInterrupt & ~sleeping_0 & ~x_fault\1;"
+            replacement = r"\1\2;"
         else:
             raise ValueError("Unknown core trigger mutation")
     text = path.read_text()

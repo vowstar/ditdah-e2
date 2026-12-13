@@ -337,7 +337,8 @@ def main():
     oracle_checks = check_oracle()
     root = ROOT
     names = ["ditdah_e2/src/MultiplyDivide.scala", "ditdah_e2/src/Parameters.scala",
-             "ditdah_e2/src/Interfaces.scala", "ditdah_e2/src/DebugTransportInterfaces.scala",
+             "ditdah_e2/src/Interfaces.scala", "ditdah_e2/src/protocols/StandardProtocols.scala",
+             "ditdah_e2/src/DebugTransportInterfaces.scala",
              "test/units/multiply_divide_unit.py", "flake.nix", "flake.lock"]
     names += [str(path.relative_to(root)) for path in sorted((root / "nix").glob("*.nix"))]
     contents = {name: (root / name).read_bytes() for name in names}
@@ -348,8 +349,7 @@ def main():
     vector_text = "".join(f"{op} {left:08x} {right:08x} {hold} {cancel}\n"
                           for op, left, right, hold, cancel in rows)
     commands = []
-    scratch = "/data/tmp" if os.access("/data/tmp", os.W_OK) else None
-    with tempfile.TemporaryDirectory(prefix="ditdah-e2-multiply-divide-", dir=scratch) as directory:
+    with tempfile.TemporaryDirectory(prefix="ditdah-e2-multiply-divide-") as directory:
         work = Path(directory)
         for name, data in contents.items():
             target = work / "inputs" / name

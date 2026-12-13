@@ -12,7 +12,7 @@ import shutil
 import subprocess
 import tempfile
 
-from build_rtl import digest
+from build_rtl import digest, is_dv_file, is_formal_file, write_formal_outputs
 import platform_map
 
 
@@ -31,8 +31,8 @@ object DitDahE2 extends Generator[PlatformParameters, PlatformLayers, PlatformIO
   def architecture(p: PlatformParameters) =
     val io = summon[Interface[PlatformIO]]
     val platform = DitDahE2Platform.instantiate(p)
-    platform.io.clock := io.clock
-    platform.io.reset := io.reset
+    platform.io.clock :<= io.clock
+    platform.io.reset :<= io.reset
     if p.core.enableDebug then
       if p.core.enableJtag then
         platform.io.jtag.get.tck := io.jtag.get.tck
@@ -42,21 +42,15 @@ object DitDahE2 extends Generator[PlatformParameters, PlatformLayers, PlatformIO
         io.jtag.get.tdo := platform.io.jtag.get.tdo
         io.jtag.get.tdoEnable := platform.io.jtag.get.tdoEnable
       else platform.io.dmi.get :<>= io.dmi.get
-    platform.io.tick := io.tick
-    platform.io.externalInterrupt := io.externalInterrupt
+    platform.io.tick :<= io.tick
+    platform.io.meip :<= io.meip
     io.transmit :<>= platform.io.transmit
     io.axi :<>= platform.io.axi
     io.retire :<= platform.io.retire
     io.interrupt :<= platform.io.interrupt
     io.mulDiv :<= platform.io.mulDiv
-    io.sleeping := platform.io.sleeping
-    io.loadUse := platform.io.loadUse
-    io.forward := platform.io.forward
-    io.redirect := platform.io.redirect
-    io.memoryWait := platform.io.memoryWait
-    io.timeValue := platform.io.timeValue
-    io.timerInterrupt := platform.io.timerInterrupt
-    io.softwareInterrupt := platform.io.softwareInterrupt
+    io.status :<= platform.io.status
+    io.timer :<= platform.io.timer
 """
 
 
@@ -88,14 +82,15 @@ def build(output, platform_path=ROOT / "platform.json", core=None, *, atomic=Fal
     if params["core"]["enableA"] != atomic:
         raise ValueError("A instructions require the atomic platform")
     top = "DitDahE2AtomicPlatformTop" if atomic else TOP
-    leaves = sorted((ROOT / "ditdah_e2/src").glob("*.sv"))
-    paths = sorted((ROOT / "ditdah_e2/src").glob("*.scala")) + leaves + sorted((ROOT / "nix").glob("*.nix"))
+    leaves = sorted((ROOT / "ditdah_e2/src").rglob("*.sv"))
+    paths = sorted((ROOT / "ditdah_e2/src").rglob("*.scala")) + leaves + sorted((ROOT / "nix").glob("*.nix"))
     paths += [ROOT / name for name in ("flake.nix", "flake.lock", "scripts/build_rtl.py",
                                       "scripts/build_platform.py", "scripts/platform_map.py", "test/test_scripts/test_platform_map.py")]
     if atomic:
         paths += [ROOT / "scripts/build_atomic_platform.py"]
     originals = {str(path.relative_to(ROOT)): path.read_bytes() for path in paths}
-    compiled = compilation_sources({path.name: originals[str(path.relative_to(ROOT))].decode()
+    src_root = ROOT / "ditdah_e2/src"
+    compiled = compilation_sources({path.relative_to(src_root).as_posix(): originals[str(path.relative_to(ROOT))].decode()
                                     for path in paths if path.suffix == ".scala"}, atomic)
     output.mkdir(parents=True, exist_ok=True)
     inputs = output / "inputs"
@@ -106,7 +101,9 @@ def build(output, platform_path=ROOT / "platform.json", core=None, *, atomic=Fal
     generated = inputs / "generated"
     (generated / "src").mkdir(parents=True)
     for name, content in compiled.items():
-        (generated / "src" / name).write_text(content)
+        destination = generated / "src" / name
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        destination.write_text(content)
     platform_map.write(regions, output)
     (output / "parameters.json").write_text(json.dumps(params, indent=2) + "\n")
     for name in ("parameters.json", "map.json", "memory.ld", "platform.h"):
@@ -123,8 +120,7 @@ def build(output, platform_path=ROOT / "platform.json", core=None, *, atomic=Fal
               "toolHashes": tool_hashes,
               "firtool": subprocess.check_output(["firtool", "--version"], text=True).strip()}
     (output / "manifest.json").write_text(json.dumps(report, indent=2) + "\n")
-    scratch = "/data/tmp" if os.access("/data/tmp", os.W_OK) else None
-    with tempfile.TemporaryDirectory(prefix="ditdah-e2-platform-", dir=scratch) as directory:
+    with tempfile.TemporaryDirectory(prefix="ditdah-e2-platform-") as directory:
         work = Path(directory)
         shutil.copytree(generated / "src", work / "src")
         shutil.copyfile(output / "parameters.json", work / "parameters.json")
@@ -143,16 +139,42 @@ def build(output, platform_path=ROOT / "platform.json", core=None, *, atomic=Fal
             if result.returncode:
                 raise RuntimeError(f"{command[0]} failed with status {result.returncode}")
 
+        formal_layers = bool(params["core"].get("enableFormalLayers", False))
         run(["elaborate-ditdah-e2", "design", "parameters.json"])
         run(["firld", *[path.name for path in sorted(work.glob("*.mlirbc"))], "--base-circuit", top,
              "--no-mangle", "--emit-bytecode", "-o", "linked.mlirbc"])
-        run(["firtool", "linked.mlirbc", "--split-verilog", "-disable-all-randomization",
-             "--lowering-options=noAlwaysComb,disallowLocalVariables,locationInfoStyle=none", "-o", "rtl"])
+        lowering_opts = "noAlwaysComb,disallowLocalVariables,locationInfoStyle=none"
+        firtool_cmd = ["firtool", "linked.mlirbc", "--split-verilog", "-disable-all-randomization"]
+        if formal_layers:
+            firtool_cmd.append("--verification-flavor=sva")
+            lowering_opts = "verifLabels," + lowering_opts
+        firtool_cmd += [f"--lowering-options={lowering_opts}", "-o", "rtl"]
+        run(firtool_cmd)
         for leaf in leaves:
             (work / "rtl" / leaf.name).write_bytes(originals[str(leaf.relative_to(ROOT))])
         if not (work / "rtl" / f"{top}.sv").is_file() or not (work / "rtl/DitDahE2.sv").is_file():
             raise RuntimeError("Missing generated platform or core RTL")
-        shutil.copytree(work / "rtl", output / "rtl")
+        rtl_dir = output / "rtl"
+        rtl_dir.mkdir(parents=True, exist_ok=True)
+        formal_files, dv_files, rtl_files = [], [], []
+        for path in sorted((work / "rtl").glob("*.sv")):
+            if is_formal_file(path.name):
+                if formal_layers:
+                    formal_files.append(path)
+            elif is_dv_file(path.name):
+                dv_files.append(path)
+            else:
+                shutil.copyfile(path, rtl_dir / path.name)
+                rtl_files.append(rtl_dir / path.name)
+        if dv_files:
+            dv_dir = rtl_dir / "dv"
+            dv_dir.mkdir(exist_ok=True)
+            for path in dv_files:
+                shutil.copyfile(path, dv_dir / path.name)
+            dv_list = sorted(p.name for p in dv_files if not p.name.startswith("ref_"))
+            if dv_list:
+                (dv_dir / "filelist.f").write_text("\n".join(dv_list) + "\n")
+        write_formal_outputs(formal_files, rtl_dir / "formal")
         shutil.copyfile(work / "linked.mlirbc", output / "linked.mlirbc")
     if any((ROOT / name).read_bytes() != content for name, content in originals.items()) or platform_path.read_bytes() != raw_map:
         raise RuntimeError("Platform inputs changed during generation")

@@ -459,7 +459,7 @@ def data_permission_mutant(content):
 
 def axi_privilege_mutant(content):
     for channel in ("aw", "ar"):
-        pattern = rf"(assign\s+axi_{channel}_bits_protection\s*=\s*)([^;]+);"
+        pattern = rf"(assign\s+axi_{channel}_bits_prot\s*=\s*)([^;]+);"
         content, count = re.subn(pattern, lambda match: f"{match[1]}({match[2].strip()} | 3'h1);", content)
         assert count == 1, "AXI privilege mutation no longer matches RTL"
     return content
@@ -505,8 +505,7 @@ def main():
     assert first == second, "Platform ELF build is not reproducible"
     commands, runs, controls = [], [], []
     tools = {name: tool(name)[1] for name in ("verilator", "g++", "make")}
-    scratch = "/data/tmp" if os.access("/data/tmp", os.W_OK) else None
-    with tempfile.TemporaryDirectory(prefix="ditdah-e2-platform-sim-", dir=scratch) as directory:
+    with tempfile.TemporaryDirectory(prefix="ditdah-e2-platform-sim-") as directory:
         work = Path(directory)
         def diagnostic(value):
             return value.replace(str(work), "<workspace>").replace(str(args.output.resolve()), "<output>").replace(str(ROOT), "<source>")

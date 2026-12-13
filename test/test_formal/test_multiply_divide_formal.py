@@ -2,7 +2,6 @@
 # SPDX-License-Identifier: MIT
 """Check arithmetic formal mutations and retained proof inputs."""
 
-import os
 from pathlib import Path
 from subprocess import CompletedProcess
 import tempfile
@@ -20,8 +19,7 @@ assign response_bits = value;
 
 class MultiplyFormalTests(unittest.TestCase):
     def workspace(self):
-        return tempfile.TemporaryDirectory(prefix="ditdah-e2-arithmetic-test-",
-                                           dir="/data/tmp" if os.access("/data/tmp", os.W_OK) else None)
+        return tempfile.TemporaryDirectory(prefix="ditdah-e2-arithmetic-test-")
 
     def test_cancel_and_duplicate_mutations(self):
         canceled = mutate_cancel(RTL)
@@ -66,7 +64,7 @@ class MultiplyFormalTests(unittest.TestCase):
         self.assertEqual(ROOT, Path(__file__).resolve().parents[2])
         with self.workspace() as directory:
             root = Path(directory)
-            names = ["ditdah_e2/src/" + name for name in ("MultiplyDivide.scala", "Parameters.scala", "Interfaces.scala", "DebugTransportInterfaces.scala")]
+            names = ["ditdah_e2/src/" + name for name in ("MultiplyDivide.scala", "Parameters.scala", "Interfaces.scala", "protocols/StandardProtocols.scala", "DebugTransportInterfaces.scala")]
             names += ["formal/arithmetic/multiply_divide_formal.py", "formal/arithmetic/multiply_divide_formal.sv",
                       "test/units/multiply_divide_unit.py", "flake.nix", "flake.lock", "nix/toolchain.nix"]
             for index, name in enumerate(names):

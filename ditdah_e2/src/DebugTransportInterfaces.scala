@@ -9,14 +9,6 @@ import me.jiuyang.zaozi.valuetpe.*
 import java.lang.foreign.Arena
 import org.llvm.mlir.scalalib.capi.ir.{Block, Context}
 
-class JtagPort extends Bundle:
-  val tck = Flipped(Clock())
-  val trstN = Flipped(Bool())
-  val tms = Flipped(Bool())
-  val tdi = Flipped(Bool())
-  val tdo = Aligned(Bool())
-  val tdoEnable = Aligned(Bool())
-
 class DitDahE2JtagDtmIO(p: Parameters) extends HWBundle(p):
   val tck = Flipped(Clock())
   val reset = Flipped(Reset())

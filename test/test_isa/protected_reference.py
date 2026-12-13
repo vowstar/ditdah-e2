@@ -119,7 +119,7 @@ def run(verification, output):
         trace_hashes[name] = digest(trace)
     dependencies = set(summary['inputHashes']) | {
         'test/test_isa/protected_reference.py', 'test/test_isa/protected.sh',
-        'nix/isa-tools.nix', 'nix/toolchain.nix', 'nix/stable-toolchain.nix', 'flake.nix', 'flake.lock',
+        'nix/isa-tools.nix', 'nix/toolchain.nix', 'flake.nix', 'flake.lock',
     }
     sources = {name: digest(ROOT / name) for name in sorted(dependencies)}
     output.mkdir(parents=True)

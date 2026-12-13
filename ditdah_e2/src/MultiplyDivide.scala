@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 package ditdah_e2
 
+import me.jiuyang.stdlib.*
 import me.jiuyang.zaozi.*
 import me.jiuyang.zaozi.default.{*, given}
 import me.jiuyang.zaozi.reftpe.*
@@ -16,8 +17,8 @@ class MultiplyDivideIO(p: Parameters) extends HWBundle(p):
   val clock = Flipped(Clock())
   val reset = Flipped(Reset())
   val cancel = Flipped(Bool())
-  val request = Flipped(new Channel(new MultiplyDivideRequest))
-  val response = Aligned(new Channel(UInt(32)))
+  val request = Flipped(Decoupled(new MultiplyDivideRequest))
+  val response = Aligned(Decoupled(UInt(32)))
 
 @generator
 object MultiplyDivide extends Generator[Parameters, UnitLayers, MultiplyDivideIO, UnitProbe]:

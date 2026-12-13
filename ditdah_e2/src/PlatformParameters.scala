@@ -49,5 +49,5 @@ case class PlatformParameters(
 given upickle.default.ReadWriter[PlatformParameters] = upickle.default.macroRW
 
 class PlatformLayers(p: PlatformParameters) extends LayerInterface(p):
-  def layers = Seq.empty
+  def layers = if p.core.enableFormalLayers then Seq(DitDahE2LayerSchema.formalLayer) else Seq.empty
 class PlatformProbe(p: PlatformParameters) extends DVBundle[PlatformParameters, PlatformLayers](p)

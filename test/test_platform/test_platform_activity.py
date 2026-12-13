@@ -15,8 +15,8 @@ $scope module PlatformBench $end
 $scope module dut $end
 $scope module platform $end
 $scope module core $end
-$var wire 1 ! clock $end
-$var wire 1 \" reset $end
+$var wire 1 ! clock_clock $end
+$var wire 1 \" reset_reset $end
 $var wire 1 # state $end
 $upscope $end
 $upscope $end

@@ -41,7 +41,7 @@ def instrument(text):
             waveform.dump(context.time());
             context.timeInc(period / 2);
         };'''),
-        ('        dut.final();', '        dut.clock = 0;\n        evaluate();\n        waveform.close();\n        dut.final();'),
+        ('        dut.final();', '        dut.clock_clock = 0;\n        evaluate();\n        waveform.close();\n        dut.final();'),
     )
     assert text.count("dut.eval();") == 3, "Platform evaluation sites changed"
     text = text.replace("dut.eval();", "evaluate();")
@@ -118,7 +118,7 @@ def inspect_vcd(path, cycles, period, hierarchy):
     half = period // 2
     expected_samples = 2 * cycles + 5
     assert times == [index * half for index in range(expected_samples)], "VCD sample range differs"
-    clock, reset = declarations[core + "/clock"][0], declarations[core + "/reset"][0]
+    clock, reset = declarations[core + "/clock_clock"][0], declarations[core + "/reset_reset"][0]
     assert histories[clock] == [(time, str(index % 2)) for index, time in enumerate(times)], "VCD clock differs"
     assert histories[reset] == [(0, "1"), (2 * period, "0")], "VCD reset differs"
     register_count = register_bits = 0

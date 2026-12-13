@@ -40,6 +40,8 @@ object DitDahE2 extends Generator[Parameters, UnitLayers, PmpIO, UnitProbe]:
     pmp.io.commitWrite := io.commitWrite
     pmp.io.writeData := io.writeData
     io.readData := pmp.io.readData
+    io.writeMask := pmp.io.writeMask
+    io.writtenData := pmp.io.writtenData
     io.implemented := pmp.io.implemented
     io.instruction :<>= pmp.io.instruction
     io.data :<>= pmp.io.data
@@ -52,7 +54,7 @@ module PmpBench;
   reg [31:0] writeData = 0, instruction_address = 0, data_address = 0;
   reg [1:0] instruction_size = 0, instruction_kind = 0, data_size = 0, data_kind = 0;
   reg instruction_machine = 0, data_machine = 0;
-  wire [31:0] readData;
+  wire [31:0] readData, writeMask, writtenData;
   wire implemented, instruction_allowed, data_allowed;
   integer file, fields, sample = 0;
   DitDahE2Pmp dut(.*);
@@ -293,7 +295,9 @@ def digest(path):
 
 
 def build(output, allow_atomic=False):
-    names = ["ditdah_e2/src/Parameters.scala", "ditdah_e2/src/Interfaces.scala", "ditdah_e2/src/Pmp.scala",
+    names = ["ditdah_e2/src/Parameters.scala", "ditdah_e2/src/Interfaces.scala",
+             "ditdah_e2/src/protocols/StandardProtocols.scala", "ditdah_e2/src/DitDahE2Formal.scala",
+             "ditdah_e2/src/Pmp.scala",
              "ditdah_e2/src/PmpInterfaces.scala", "test/units/pmp.py", "test/units/test_pmp.py", "flake.nix", "flake.lock"]
     names += [str(path.relative_to(ROOT)) for path in sorted((ROOT / "nix").glob("*.nix"))]
     contents = {name: (ROOT / name).read_bytes() for name in names}
@@ -310,8 +314,7 @@ def build(output, allow_atomic=False):
     tool_hashes = {name: digest(Path(shutil.which(name))) for name in
                    ("elaborate-ditdah-e2", "firld", "firtool", "iverilog", "vvp")}
     commands = []
-    scratch = "/data/tmp" if os.access("/data/tmp", os.W_OK) else None
-    with tempfile.TemporaryDirectory(prefix="ditdah-e2-pmp-build-", dir=scratch) as directory:
+    with tempfile.TemporaryDirectory(prefix="ditdah-e2-pmp-build-") as directory:
         work = Path(directory)
         (work / "src").mkdir()
         for name, value in contents.items():

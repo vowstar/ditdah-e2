@@ -280,6 +280,7 @@ def main():
     assert not output.exists() or not any(output.iterdir()), "Local-memory output must be empty"
     output.mkdir(parents=True, exist_ok=True)
     names = ["ditdah_e2/src/" + n for n in ("Parameters.scala", "Interfaces.scala", "DebugTransportInterfaces.scala",
+              "protocols/StandardProtocols.scala",
               "SramInterfaces.scala", "Sram.scala", "Sram.sv", "LocalMemoryInterfaces.scala", "LocalMemory.scala")]
     names += ["test/units/local_memory.py", "test/test_local_memory/local_memory_sim.cpp", "test/test_local_memory/test_local_memory.py", "flake.nix", "flake.lock"]
     names += [str(p.relative_to(ROOT)) for p in sorted((ROOT / "nix").glob("*.nix"))]
@@ -299,7 +300,7 @@ def main():
     report = {"scope": "two-owner local SRAM transaction and byte-memory history", "cases": list(CASES),
               "inputHashes": {n: hashlib.sha256(b).hexdigest() for n, b in originals.items()},
               "toolHashes": tool_hashes, "tools": versions, "runs": [], "exitStatus": None}
-    with tempfile.TemporaryDirectory(prefix="ditdah-e2-local-memory-", dir="/data/tmp" if os.access("/data/tmp", os.W_OK) else None) as directory:
+    with tempfile.TemporaryDirectory(prefix="ditdah-e2-local-memory-") as directory:
         work = Path(directory)
         (work / "src").mkdir()
         for n, data in originals.items():

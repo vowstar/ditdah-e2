@@ -38,8 +38,8 @@ object DitDahE2 extends Generator[Parameters, UnitLayers, AxiLiteIO, UnitProbe]:
   def architecture(p: Parameters) =
     val io = summon[Interface[AxiLiteIO]]
     val unit = AxiLite.instantiate(p)
-    unit.io.clock := io.clock
-    unit.io.reset := io.reset
+    unit.io.clock :<= io.clock
+    unit.io.reset :<= io.reset
     unit.io.instruction :<>= io.instruction
     unit.io.data :<>= io.data
     io.axi :<>= unit.io.axi
@@ -255,7 +255,7 @@ def check(vectors, initial, samples, complete=True, *, concurrent=True):
     return {**counts, "writeMasks": sorted(masks), "addressOffsets": sorted(offsets), "cycles": len(samples)}
 
 def expected_ports():
-    expected = {"clock": ("input", 1), "reset": ("input", 1)}
+    expected = {"clock_clock": ("input", 1), "reset_reset": ("input", 1)}
     for port in ("instruction", "data"):
         for name, direction, width in (("request_valid", "input", 1), ("request_ready", "output", 1),
                                        ("response_valid", "output", 1), ("response_ready", "input", 1),
@@ -264,11 +264,11 @@ def expected_ports():
         for name, width in (("address", 32), ("machine", 1), ("write", 1), ("data", 32),
                             ("mask", 4), ("size", 2), ("operation", 4)):
             expected[port + "_request_bits_" + name] = "input", width
-    for channel, master, payload in (("aw", True, (("address", 32), ("protection", 3))),
-                                     ("w", True, (("data", 32), ("strobe", 4))),
-                                     ("b", False, (("response", 2),)),
-                                     ("ar", True, (("address", 32), ("protection", 3))),
-                                     ("r", False, (("data", 32), ("response", 2)))):
+    for channel, master, payload in (("aw", True, (("addr", 32), ("prot", 3))),
+                                     ("w", True, (("data", 32), ("strb", 4))),
+                                     ("b", False, (("resp", 2),)),
+                                     ("ar", True, (("addr", 32), ("prot", 3))),
+                                     ("r", False, (("data", 32), ("resp", 2)))):
         direction = "output" if master else "input"
         expected[f"axi_{channel}_valid"] = direction, 1
         expected[f"axi_{channel}_ready"] = "input" if master else "output", 1
@@ -332,7 +332,8 @@ def sha(value):
 
 def freeze(root, destination):
     names = ["ditdah_e2/src/" + name for name in ("AxiLite.scala", "AxiLiteInterfaces.scala", "Interfaces.scala",
-                                               "Parameters.scala", "DebugTransportInterfaces.scala")]
+                                               "Parameters.scala", "DebugTransportInterfaces.scala",
+                                               "DitDahE2Formal.scala", "protocols/StandardProtocols.scala")]
     names += ["test/test_platform/axi.py", "test/test_platform/axi_sim.cpp", "test/test_platform/test_axi.py",
               "scripts/build_rtl.py", "flake.nix", "flake.lock"]
     names += [str(path.relative_to(root)) for path in sorted((root / "nix").glob("*.nix"))]
@@ -355,8 +356,7 @@ def main():
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=True)
     commands = []
-    scratch = "/data/tmp" if os.access("/data/tmp", os.W_OK) else None
-    with tempfile.TemporaryDirectory(prefix="ditdah-e2-axi-", dir=scratch) as directory:
+    with tempfile.TemporaryDirectory(prefix="ditdah-e2-axi-") as directory:
         work = Path(directory)
         contents = freeze(ROOT, work / "inputs")
         shutil.copytree(work / "inputs", output / "inputs", dirs_exist_ok=True)

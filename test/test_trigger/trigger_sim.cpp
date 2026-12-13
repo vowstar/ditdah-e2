@@ -69,19 +69,19 @@ int main(int argc, char **argv) {
         bool offerSeen = false;
         uint64_t interrupts = 0;
         uint32_t lastInterruptCause = 0;
-        dut.reset = 1;
+        dut.reset_reset = 1;
         dut.instruction_request_ready = dut.data_request_ready = 0;
         dut.instruction_response_valid = dut.data_response_valid = 0;
         dut.instruction_response_bits_data = dut.data_response_bits_data = 0;
         dut.instruction_response_bits_fault = dut.data_response_bits_fault = 0;
         dut.dmi_request_valid = dut.dmi_response_ready = 0;
         dut.dmi_request_bits_address = dut.dmi_request_bits_data = dut.dmi_request_bits_op = 0;
-        dut.interrupts_software = dut.interrupts_timer = dut.interrupts_external = 0;
+        dut.msip_lines = dut.mtip_lines = dut.meip_lines = 0;
         dut.timeValue = 0;
-        for (int edge = 0; edge < 4; ++edge) { dut.clock = edge & 1; dut.eval(); }
-        dut.reset = 0;
+        for (int edge = 0; edge < 4; ++edge) { dut.clock_clock = edge & 1; dut.eval(); }
+        dut.reset_reset = 0;
         for (uint64_t cycle = 0; cycle < limit; ++cycle) {
-            dut.clock = 0;
+            dut.clock_clock = 0;
             const auto current = actions.at(index);
             if (current.kind == 6) {
                 busControl = current.value;
@@ -97,9 +97,9 @@ int main(int argc, char **argv) {
                 if (current.value > 7) throw std::runtime_error("Invalid interrupt mask");
                 interruptMask = current.value;
             }
-            dut.interrupts_software = interruptMask & 1;
-            dut.interrupts_timer = (interruptMask >> 1) & 1;
-            dut.interrupts_external = (interruptMask >> 2) & 1;
+            dut.msip_lines = interruptMask & 1;
+            dut.mtip_lines = (interruptMask >> 1) & 1;
+            dut.meip_lines = (interruptMask >> 2) & 1;
             dut.timeValue = cycle;
             dut.instruction_request_ready = !completing && !instruction.active && (!delay || cycle % 8 == 7 || random() % 3 == 0);
             const bool requestDeadline = acceptBound && offerSeen && cycle - blockedOffer >= acceptBound;
@@ -120,8 +120,8 @@ int main(int argc, char **argv) {
                 dut.instruction_request_ready = 1;
                 dut.eval();
             }
-            std::cout << "T " << cycle << ' ' << dut.timeValue << ' ' << unsigned(dut.systemReset) << ' ' << interruptMask << '\n';
-            if (dut.systemReset && (instruction.active || data.active))
+            std::cout << "T " << cycle << ' ' << dut.timeValue << ' ' << unsigned(dut.systemReset_reset) << ' ' << interruptMask << '\n';
+            if (dut.systemReset_reset && (instruction.active || data.active))
                 throw std::runtime_error("System reset preceded accepted memory completion");
             if ((dut.instruction_request_valid && dut.instruction_request_bits_operation) ||
                 (dut.data_request_valid && dut.data_request_bits_operation))
@@ -221,7 +221,7 @@ int main(int argc, char **argv) {
             if (current.kind == 10) advance = current.value && interrupts >= current.value && lastInterruptCause == current.address;
             if (current.kind == 5 && !completing) { completing = true; completion = cycle; }
             if (completing && dut.data_request_valid) throw std::runtime_error("Data offer after completion");
-            dut.clock = 1;
+            dut.clock_clock = 1;
             dut.eval();
             if (advance) {
                 std::cout << "L " << cycle << ' ' << index << '\n';

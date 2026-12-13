@@ -64,11 +64,12 @@ class ProgramCompatibilityTests(unittest.TestCase):
 
     def test_older_mutation_preserves_the_renumbered_flush_wire(self):
         for number in (466, 479):
-            with self.subTest(number=number):
-                name = f"_GEN_{number}"
-                source = f"wire {name} = redirect_0 | returning | waiting | waking | synchronized;\n"
-                changed = run.mutate({run.CORE_RTL: source.encode()}, "negative-older-priority")
-                self.assertEqual(changed[run.CORE_RTL], f"wire {name} = 1'h0;\n".encode())
+            for redirect in ("redirect_0", "redirect"):
+                with self.subTest(number=number, redirect=redirect):
+                    name = f"_GEN_{number}"
+                    source = f"wire {name} = {redirect} | returning | waiting | waking | synchronized;\n"
+                    changed = run.mutate({run.CORE_RTL: source.encode()}, "negative-older-priority")
+                    self.assertEqual(changed[run.CORE_RTL], f"wire {name} = 1'h0;\n".encode())
 
     def test_older_mutation_rejects_missing_and_ambiguous_flush_wires(self):
         source = "wire _GEN_479 = redirect_0 | returning | waiting | waking | synchronized;\n"

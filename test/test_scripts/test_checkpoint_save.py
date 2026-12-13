@@ -144,7 +144,7 @@ proc interface_budget {name value} {
 proc create_clock args {
     interface_budget period [lindex $args [expr {[lsearch -exact $args -period] + 1}]]
 }
-proc all_inputs {} {return {clock reset data_in}}
+proc all_inputs {} {return {clock_clock reset_reset data_in}}
 proc all_outputs {} {return data_out}
 proc remove_from_collection {objects removed} {
     return [lsearch -all -inline -not -exact $objects $removed]
@@ -155,7 +155,7 @@ proc set_input_transition args {}
 proc set_load args {}
 proc set_clock_uncertainty {value clocks} {interface_budget uncertainty $value}
 proc set_input_delay args {
-    if {[lindex $args 1] ne "core_clock" || [lindex $args end] ne {reset data_in}} {
+    if {[lindex $args 1] ne "core_clock" || [lindex $args end] ne {reset_reset data_in}} {
         error unexpected_input_reference
     }
     interface_budget input_[string trimleft [lindex $args 2] -] [lindex $args 3]

@@ -44,25 +44,25 @@ int main(int argc, char **argv) {
         uint64_t writeDue = 0, completion = 0;
         std::array<NativeOwner, 2> native{};
         std::array<NativeOwner, 3> held{};
-        dut.clock = 0;
-        dut.reset = 1;
-        dut.tick = dut.externalInterrupt = 0;
+        dut.clock_clock = 0;
+        dut.reset_reset = 1;
+        dut.tick_tick = dut.meip_lines = 0;
         dut.transmit_ready = 1;
         dut.axi_ar_ready = dut.axi_aw_ready = dut.axi_w_ready = 0;
         dut.axi_r_valid = dut.axi_b_valid = 0;
-        dut.axi_r_bits_data = dut.axi_r_bits_response = dut.axi_b_bits_response = 0;
-        for (unsigned edge = 0; edge < 4; ++edge) { dut.clock = edge & 1; dut.eval(); }
-        dut.reset = 0;
+        dut.axi_r_bits_data = dut.axi_r_bits_resp = dut.axi_b_bits_resp = 0;
+        for (unsigned edge = 0; edge < 4; ++edge) { dut.clock_clock = edge & 1; dut.eval(); }
+        dut.reset_reset = 0;
         for (uint64_t cycle = 0; cycle < 10000; ++cycle) {
-            dut.clock = 0;
+            dut.clock_clock = 0;
             dut.axi_ar_ready = reads.size() < 2;
             dut.axi_aw_ready = !aw && !b && (schedule != 1 || cycle % 5 == 0);
             dut.axi_w_ready = !w && !b && (schedule != 0 || cycle % 7 == 0);
             dut.axi_r_valid = !reads.empty() && cycle >= reads.front().due;
             dut.axi_r_bits_data = reads.empty() ? 0 : reads.front().data;
-            dut.axi_r_bits_response = !reads.empty() && reads.front().fault ? 3 : 0;
+            dut.axi_r_bits_resp = !reads.empty() && reads.front().fault ? 3 : 0;
             dut.axi_b_valid = b && cycle >= writeDue;
-            dut.axi_b_bits_response = writeAddress == dataFault ? 2 : 0;
+            dut.axi_b_bits_resp = writeAddress == dataFault ? 2 : 0;
             dut.eval();
             std::cout << "T " << cycle << '\n';
             auto observe = [&](unsigned index, char name, bool valid, bool ready,
@@ -100,9 +100,9 @@ int main(int argc, char **argv) {
                 previous.held = valid && !ready;
                 previous.request = payload;
             };
-            stable(0, dut.axi_ar_valid, dut.axi_ar_ready, {dut.axi_ar_bits_address, dut.axi_ar_bits_protection});
-            stable(1, dut.axi_aw_valid, dut.axi_aw_ready, {dut.axi_aw_bits_address, dut.axi_aw_bits_protection});
-            stable(2, dut.axi_w_valid, dut.axi_w_ready, {dut.axi_w_bits_data, dut.axi_w_bits_strobe});
+            stable(0, dut.axi_ar_valid, dut.axi_ar_ready, {dut.axi_ar_bits_addr, dut.axi_ar_bits_prot});
+            stable(1, dut.axi_aw_valid, dut.axi_aw_ready, {dut.axi_aw_bits_addr, dut.axi_aw_bits_prot});
+            stable(2, dut.axi_w_valid, dut.axi_w_ready, {dut.axi_w_bits_data, dut.axi_w_bits_strb});
             if (dut.axi_r_valid && dut.axi_r_ready) {
                 const auto read = reads.front();
                 std::cout << "A " << cycle << " R " << read.data << ' ' << (read.fault ? 3 : 0) << '\n';
@@ -120,22 +120,22 @@ int main(int argc, char **argv) {
                 aw = w = b = false;
             }
             if (dut.axi_ar_valid && dut.axi_ar_ready) {
-                const uint32_t at = dut.axi_ar_bits_address;
-                const bool instruction = dut.axi_ar_bits_protection & 4;
+                const uint32_t at = dut.axi_ar_bits_addr;
+                const bool instruction = dut.axi_ar_bits_prot & 4;
                 const bool fault = at == (instruction ? instructionFault : dataFault);
                 const uint64_t delay = !instruction ? 80 : at == slowInstruction && schedule == 2 ? 120 : 3;
                 reads.push_back({cycle + delay, memory[at], fault});
-                std::cout << "A " << cycle << " AR " << at << ' ' << unsigned(dut.axi_ar_bits_protection) << '\n';
+                std::cout << "A " << cycle << " AR " << at << ' ' << unsigned(dut.axi_ar_bits_prot) << '\n';
             }
             if (dut.axi_aw_valid && dut.axi_aw_ready) {
                 aw = true;
-                writeAddress = dut.axi_aw_bits_address;
-                std::cout << "A " << cycle << " AW " << writeAddress << ' ' << unsigned(dut.axi_aw_bits_protection) << '\n';
+                writeAddress = dut.axi_aw_bits_addr;
+                std::cout << "A " << cycle << " AW " << writeAddress << ' ' << unsigned(dut.axi_aw_bits_prot) << '\n';
             }
             if (dut.axi_w_valid && dut.axi_w_ready) {
                 w = true;
                 writeData = dut.axi_w_bits_data;
-                mask = dut.axi_w_bits_strobe;
+                mask = dut.axi_w_bits_strb;
                 std::cout << "A " << cycle << " W " << writeData << ' ' << mask << '\n';
             }
             if (aw && w && !b) { b = true; writeDue = cycle + 80; }
@@ -148,7 +148,7 @@ int main(int argc, char **argv) {
                           << unsigned(dut.retire_trap) << ' ' << dut.retire_cause << ' ' << dut.retire_tval << '\n';
                 if (dut.retire_pc == done && !completion) completion = cycle;
             }
-            dut.clock = 1;
+            dut.clock_clock = 1;
             dut.eval();
             if (completion && cycle > completion + 8 && reads.empty() && !aw && !w && !b &&
                 !native[0].active && !native[1].active) {

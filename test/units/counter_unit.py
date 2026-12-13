@@ -152,13 +152,13 @@ def main():
     args = parser.parse_args()
     root = ROOT
     names = ["ditdah_e2/src/Counters.scala", "ditdah_e2/src/Parameters.scala",
-             "ditdah_e2/src/Interfaces.scala", "test/units/counter_unit.py", "flake.nix", "flake.lock"]
+             "ditdah_e2/src/Interfaces.scala", "ditdah_e2/src/protocols/StandardProtocols.scala",
+             "test/units/counter_unit.py", "flake.nix", "flake.lock"]
     names += [str(path.relative_to(root)) for path in sorted((root / "nix").glob("*.nix"))]
     contents = {name: (root / name).read_bytes() for name in names}
     hashes = {name: sha(data) for name, data in contents.items()}
     commands = []
-    scratch = "/data/tmp" if os.access("/data/tmp", os.W_OK) else None
-    with tempfile.TemporaryDirectory(prefix="ditdah-e2-counters-", dir=scratch) as directory:
+    with tempfile.TemporaryDirectory(prefix="ditdah-e2-counters-") as directory:
         work = Path(directory)
         for name, data in contents.items():
             target = work / "inputs" / name

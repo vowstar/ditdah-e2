@@ -9,7 +9,6 @@ import json
 import os
 from pathlib import Path
 import random
-import re
 import shutil
 import subprocess
 import sys
@@ -463,7 +462,9 @@ def digest(path):
 
 def build(output, parameters):
     output = Path(output).resolve()
-    names = ["ditdah_e2/src/Parameters.scala", "ditdah_e2/src/Interfaces.scala", "ditdah_e2/src/DebugTransportInterfaces.scala", "ditdah_e2/src/AtomicInterfaces.scala",
+    names = ["ditdah_e2/src/Parameters.scala", "ditdah_e2/src/Interfaces.scala",
+             "ditdah_e2/src/protocols/StandardProtocols.scala", "ditdah_e2/src/DitDahE2Formal.scala",
+             "ditdah_e2/src/DebugTransportInterfaces.scala", "ditdah_e2/src/AtomicInterfaces.scala",
              "ditdah_e2/src/AtomicMemory.scala", "ditdah_e2/src/AtomicSram.sv", "ditdah_e2/src/SramInterfaces.scala",
              "ditdah_e2/src/Sram.scala", "ditdah_e2/src/Sram.sv", "test/units/atomic_memory.py", "test/test_atomic/test_atomic_memory.py",
              "platform.json", "flake.nix", "flake.lock"]
@@ -475,7 +476,7 @@ def build(output, parameters):
         target.write_bytes(data)
     tools = {name: Path(shutil.which(name)).resolve() for name in ("elaborate-ditdah-e2", "firld", "firtool", "iverilog", "vvp", "yosys")}
     commands = []
-    with tempfile.TemporaryDirectory(prefix="ditdah-e2-atomic-build-", dir="/data/tmp") as directory:
+    with tempfile.TemporaryDirectory(prefix="ditdah-e2-atomic-build-") as directory:
         work = Path(directory)
         (work / "src").mkdir()
         for name, data in contents.items():

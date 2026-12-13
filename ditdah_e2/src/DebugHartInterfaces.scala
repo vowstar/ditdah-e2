@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 package ditdah_e2
 
+import me.jiuyang.stdlib.*
 import me.jiuyang.zaozi.*
 import me.jiuyang.zaozi.default.{*, given}
 import me.jiuyang.zaozi.reftpe.*
@@ -61,7 +62,7 @@ class DebugCoreControl extends Bundle:
   val freezeCounters = Aligned(Bool())
   val entry = Aligned(Bool())
   val injectionActive = Aligned(Bool())
-  val injection = Aligned(new Channel(new DebugInjection))
+  val injection = Aligned(Decoupled(new DebugInjection))
   val localCsr = Aligned(new DebugLocalCsr)
 
 class DebugRegisterBackend extends Bundle:

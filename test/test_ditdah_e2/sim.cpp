@@ -106,17 +106,17 @@ int main(int argc, char **argv) {
             }
         };
         Port instruction, data;
-        dut.reset = 1;
+        dut.reset_reset = 1;
         dut.instruction_request_ready = dut.data_request_ready = 0;
         dut.instruction_response_valid = dut.data_response_valid = 0;
         dut.instruction_response_bits_data = dut.data_response_bits_data = 0;
         dut.instruction_response_bits_fault = dut.data_response_bits_fault = 0;
-        dut.interrupts_software = dut.interrupts_timer = dut.interrupts_external = 0;
+        dut.msip_lines = dut.mtip_lines = dut.meip_lines = 0;
         dut.timeValue = 0xfffffff0ULL;
         for (int edge = 0; edge != 4; ++edge) {
-            dut.clock = edge & 1; dut.eval();
+            dut.clock_clock = edge & 1; dut.eval();
         }
-        dut.reset = 0;
+        dut.reset_reset = 0;
         uint64_t retired = 0, traps = 0, forwards = 0, loadUse = 0, redirects = 0;
         uint64_t memoryWait = 0, blockedRedirect = 0, drainAfterCompletion = 0, quietCycles = 0;
         uint64_t interrupts = 0, sleepCycles = 0;
@@ -124,7 +124,7 @@ int main(int argc, char **argv) {
         bool finalOfferValid = false;
         Request finalOffer{};
         for (uint64_t cycle = 0; cycle < limit; ++cycle) {
-            dut.clock = 0;
+            dut.clock_clock = 0;
             currentCycle = cycle;
             for (auto &event : schedule) {
                 if (event.due == cycle) {
@@ -133,9 +133,9 @@ int main(int argc, char **argv) {
                 }
             }
             apply('C', cycle);
-            dut.interrupts_software = pending & 1;
-            dut.interrupts_timer = (pending >> 1) & 1;
-            dut.interrupts_external = (pending >> 2) & 1;
+            dut.msip_lines = pending & 1;
+            dut.mtip_lines = (pending >> 1) & 1;
+            dut.meip_lines = (pending >> 2) & 1;
             dut.timeValue = 0xfffffff0ULL + cycle;
             dut.instruction_request_ready = !completing && !instruction.active && (!delay || random() % 3 == 0);
             dut.data_request_ready = !data.active && (!delay || random() % 3 == 0);
@@ -157,13 +157,13 @@ int main(int argc, char **argv) {
             }
             std::cout << "T " << cycle << ' ' << pending << ' ' << dut.timeValue << '\n';
             if (observeSleep)
-                std::cout << "L " << cycle << ' ' << unsigned(dut.sleeping) << '\n';
+                std::cout << "L " << cycle << ' ' << unsigned(dut.status_sleeping) << '\n';
             if (completing && dut.data_request_valid)
                 throw std::runtime_error("Data request after program completion");
-            forwards += dut.forward; loadUse += dut.loadUse; redirects += dut.redirect;
-            memoryWait += dut.memoryWait;
-            sleepCycles += dut.sleeping;
-            blockedRedirect += dut.redirect && dut.instruction_request_valid && !dut.instruction_request_ready;
+            forwards += dut.status_forward; loadUse += dut.status_loadUse; redirects += dut.status_redirect;
+            memoryWait += dut.status_memoryWait;
+            sleepCycles += dut.status_sleeping;
+            blockedRedirect += dut.status_redirect && dut.instruction_request_valid && !dut.instruction_request_ready;
             drainAfterCompletion += completing && dut.instruction_response_valid && dut.instruction_response_ready;
             auto observe = [&](Port &port, char name, bool valid, bool ready, Request request,
                                bool responseValid, bool responseReady, uint64_t faultAddress) {
@@ -242,7 +242,7 @@ int main(int argc, char **argv) {
                           << unsigned(dut.mulDiv_cancel) << ' ' << dut.mulDiv_value << '\n';
                 if (dut.mulDiv_start) apply('M', ++arithmeticStarts);
             }
-            dut.clock = 1; dut.eval();
+            dut.clock_clock = 1; dut.eval();
             if (completing && !instruction.active && !data.active) {
                 const bool unchanged = instruction.held == finalOfferValid &&
                                        (!instruction.held || instruction.previous == finalOffer);

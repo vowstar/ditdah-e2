@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 package ditdah_e2
 
+import me.jiuyang.stdlib.*
 import me.jiuyang.zaozi.*
 import me.jiuyang.zaozi.default.{*, given}
 import me.jiuyang.zaozi.reftpe.*
@@ -11,7 +12,7 @@ class ConsoleIO(p: Parameters) extends HWBundle(p):
   val clock = Flipped(Clock())
   val reset = Flipped(Reset())
   val memory = Flipped(new MemoryPort)
-  val transmit = Aligned(new Channel(UInt(8)))
+  val transmit = Aligned(Decoupled(UInt(8)))
 
 @generator
 object Console extends Generator[Parameters, UnitLayers, ConsoleIO, UnitProbe]:

@@ -1,10 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Huang Rui <vowstar@gmail.com>
 # SPDX-License-Identifier: MIT
 { zaozi, system }:
-(import ./stable-toolchain.nix {
-  inherit zaozi system;
-  lock = builtins.fromJSON (builtins.readFile ../flake.lock);
-}).extend (final: prev: {
+zaozi.legacyPackages.${system}.extend (final: prev: {
           mkMavenRepository = args:
             let
               lock = builtins.fromJSON (builtins.readFile args.lockFile);

@@ -6,7 +6,6 @@ import argparse
 from dataclasses import replace
 import hashlib
 import json
-import os
 from pathlib import Path
 import random
 import re
@@ -20,7 +19,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT), str(ROOT / "scripts")]
 
 from test.common.model import Model, TIME_BASE, MASK64
-from test.programs.programs import Case, PROGRAM_PC, COMPLETION_PC, MRET, WFI, constant, csr, immediate, store, branch, finish
+from test.programs.programs import Case, PROGRAM_PC, MRET, WFI, constant, csr, immediate, store, branch, finish
 from test.test_ditdah_e2.verify import InputSchedule, check, checker_inputs
 from build_rtl import sources, digest
 
@@ -276,8 +275,8 @@ def reject(function, expected):
 
 
 def masked_wake_mutant(content):
-    changed, count = re.subn(r"(wire\s+waking\s*=\s*sleeping_\d+)\s*& localWake;",
-                            r"\1 & (interrupts_software | interrupts_timer | interrupts_external);", content)
+    changed, count = re.subn(r"(wire\s+waking\s*=\s*sleeping(?:_\d+)?)\s*& localWake;",
+                            r"\1 & (msip_lines | mtip_lines | meip_lines);", content)
     assert count == 1, "Wake mutation no longer matches RTL"
     return changed
 
@@ -369,8 +368,7 @@ def main():
         (args.output / "summary.json").write_text(json.dumps(report, indent=2) + "\n")
 
     save()
-    scratch = "/data/tmp" if os.access("/data/tmp", os.W_OK) else None
-    with tempfile.TemporaryDirectory(prefix="ditdah-e2-interrupt-native-", dir=scratch) as directory:
+    with tempfile.TemporaryDirectory(prefix="ditdah-e2-interrupt-native-") as directory:
         work = Path(directory)
         command = ["verilator", "--cc", "--exe", "--build", "-j", "2", "--top-module", "DitDahE2",
                    "--Mdir", str(work / "obj"), "-CFLAGS", "-std=c++17",

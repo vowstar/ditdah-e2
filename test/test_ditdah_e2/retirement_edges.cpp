@@ -45,19 +45,19 @@ struct Harness {
     uint64_t cycle = 0, dataOffers = 0, faultResponses = 0;
 
     explicit Harness(std::map<uint32_t, uint32_t> program) : words(std::move(program)) {
-        dut.clock = 0;
-        dut.reset = 1;
-        dut.interrupts_software = dut.interrupts_timer = dut.interrupts_external = 0;
+        dut.clock_clock = 0;
+        dut.reset_reset = 1;
+        dut.msip_lines = dut.mtip_lines = dut.meip_lines = 0;
         dut.timeValue = 0;
         dut.instruction_request_ready = dut.data_request_ready = 0;
         dut.instruction_response_valid = dut.data_response_valid = 0;
         dut.instruction_response_bits_data = dut.data_response_bits_data = 0;
         dut.instruction_response_bits_fault = dut.data_response_bits_fault = 0;
         for (unsigned edge = 0; edge != 4; ++edge) {
-            dut.clock = edge & 1;
+            dut.clock_clock = edge & 1;
             dut.eval();
         }
-        dut.reset = 0;
+        dut.reset_reset = 0;
     }
 
     Sample retirement() const {
@@ -81,7 +81,7 @@ struct Harness {
 
     Sample interrupt() const {
         return {{"valid", dut.interrupt_valid}, {"retire_valid", dut.retire_valid},
-                {"sleeping", dut.sleeping}, {"pc", dut.interrupt_pc},
+                {"sleeping", dut.status_sleeping}, {"pc", dut.interrupt_pc},
                 {"target", dut.interrupt_target}, {"cause", dut.interrupt_cause},
                 {"status_before", dut.interrupt_csrMstatus_before},
                 {"status_after", dut.interrupt_csrMstatus_after},
@@ -104,7 +104,7 @@ struct Harness {
     }
 
     void tick() {
-        dut.clock = 0;
+        dut.clock_clock = 0;
         drive();
         dut.eval();
         dataOffers += dut.data_request_valid;
@@ -123,7 +123,7 @@ struct Harness {
             responseFault = address == faultAddress;
             active = true;
         }
-        dut.clock = 1;
+        dut.clock_clock = 1;
         dut.eval();
         ++cycle;
     }
@@ -151,18 +151,18 @@ std::string resetScenario(bool reset) {
     Harness run({{0, 0x08000093}, {4, 0x30409073}, {8, 0x00800093},
                  {12, 0x30009073}, {16, 0x10500073}});
     run.runTo(16);
-    run.dut.clock = 0;
+    run.dut.clock_clock = 0;
     run.drive();
-    run.dut.interrupts_timer = 1;
+    run.dut.mtip_lines = 1;
     run.dut.eval();
     const auto eligible = run.interrupt();
-    run.dut.reset = reset;
+    run.dut.reset_reset = reset;
     run.dut.eval();
     const auto observed = run.interrupt();
-    run.dut.clock = 1;
+    run.dut.clock_clock = 1;
     run.dut.eval();
-    run.dut.clock = 0;
-    run.dut.reset = 0;
+    run.dut.clock_clock = 0;
+    run.dut.reset_reset = 0;
     run.dut.eval();
     const auto stored = run.interrupt();
     return "{\"retired\":" + json(run.retired) + ",\"eligible\":" + json(eligible) +

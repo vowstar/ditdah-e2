@@ -6,7 +6,6 @@ import argparse
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import hashlib
 import json
-import os
 from pathlib import Path
 import re
 import sys
@@ -44,7 +43,7 @@ def mutate_saved_pc(content):
 
 
 def mutate_local_wake(content):
-    return replace_once(content, r"wire\s+waking = (sleeping_\d+) & localWake;",
+    return replace_once(content, r"wire\s+waking = (sleeping(?:_\d+)?) & localWake;",
                         r"wire waking = \1 & eligibleInterrupt;")
 
 
@@ -94,8 +93,7 @@ def main():
     selected = [case for case in cases if not args.case or case[0] in args.case or
                 ("safety" in args.case and case[0].startswith("safety-"))]
     outcomes = []
-    scratch = "/data/tmp" if os.access("/data/tmp", os.W_OK) else None
-    with tempfile.TemporaryDirectory(prefix="ditdah-e2-interrupt-formal-", dir=scratch) as directory:
+    with tempfile.TemporaryDirectory(prefix="ditdah-e2-interrupt-formal-") as directory:
         work = Path(directory)
         frozen = write_snapshot(work, contents)
         rtl = {name: contents["rtl/" + name] for name in manifest["rtlHashes"]}

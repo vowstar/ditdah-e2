@@ -85,3 +85,24 @@ object Pmp extends Generator[Parameters, UnitLayers, PmpIO, UnitProbe]:
             (query.kind === 2.U(2)).?(config.bit(2), config.bit(0) & config.bit(1))))
         when(overlap) { permitted := complete & ((query.machine & !config.bit(7)) | permission) }
       query.allowed := valid & permitted
+    DitDahE2Formal.safety(p.enableFormalLayers) {
+      for index <- 0 until 16 do
+        val prevCfg = RegInit(0.U(8))
+        val prevLocked = prevCfg.asBits.bit(7)
+        prevCfg := configs(index)
+        DitDahE2Formal.assertActive(!prevLocked | (configs(index) === prevCfg), s"pmp_locked_cfg_immutable_$index")
+      val allOff = configs.map(c => c.asBits.bits(4, 3) === 0.B(2)).reduce(_ & _)
+      for (query, qname) <- Seq((io.instruction, "instr"), (io.data, "data")) do
+        val begin = (0.B(1) ## query.address.asBits).asUInt
+        val count = (query.size === 0.U(2)).?(1.U(33), (query.size === 1.U(2)).?(2.U(33), 4.U(33)))
+        val end = begin + count
+        val valid = (query.size =/= 3.U(2)) & ((query.kind =/= 3.U(2)) | (if p.enableA then true.B else false.B)) & (end <= 0x100000000L.U(33))
+        DitDahE2Formal.assertActive(!(allOff & valid) | (query.allowed === query.machine), s"pmp_all_off_default_$qname")
+    }
+    DitDahE2Formal.cover(p.enableFormalLayers) {
+      DitDahE2Formal.coverActive(io.instruction.allowed, "pmp_instr_allowed")
+      DitDahE2Formal.coverActive(!io.instruction.allowed, "pmp_instr_denied")
+      DitDahE2Formal.coverActive(io.data.allowed, "pmp_data_allowed")
+      DitDahE2Formal.coverActive(!io.data.allowed, "pmp_data_denied")
+      DitDahE2Formal.coverActive(configs(0).asBits.bit(7), "pmp_entry0_locked")
+    }

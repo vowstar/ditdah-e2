@@ -76,16 +76,17 @@ def wrapper(rtl, transport):
         field = "retire_" + name
         aliases[field] = width, core + "." + field if field in core_ports else "'0"
     aliases["interrupt_valid"] = 1, core + ".interrupt_valid"
-    for short, field, width in (("ar_valid", "ar_valid", 1), ("ar_address", "ar_bits_address", 32),
-                                ("ar_protection", "ar_bits_protection", 3), ("r_ready", "r_ready", 1),
+    for short, field, width in (("ar_valid", "ar_valid", 1), ("ar_address", "ar_bits_addr", 32),
+                                ("ar_protection", "ar_bits_prot", 3), ("r_ready", "r_ready", 1),
                                 ("aw_valid", "aw_valid", 1), ("w_valid", "w_valid", 1)):
         aliases["a_" + short] = width, "raw_axi_" + field if transport == "axi" else "'0"
     for name, (width, _) in aliases.items():
         pins.append(f"output {'[' + str(width - 1) + ':0] ' if width > 1 else ''}{name}")
-    driven = {"clock": "clock", "reset": "reset", "instruction_request_ready": "n_i_ready",
+    driven = {"clock_clock": "clock", "reset_reset": "reset", "clock": "clock", "reset": "reset",
+              "instruction_request_ready": "n_i_ready",
               "instruction_response_valid": "n_i_valid", "instruction_response_bits_data": "n_i_data",
               "instruction_response_bits_fault": "n_i_fault", "axi_ar_ready": "a_ar_ready",
-              "axi_r_valid": "a_r_valid", "axi_r_bits_data": "a_r_data", "axi_r_bits_response": "a_r_response",
+              "axi_r_valid": "a_r_valid", "axi_r_bits_data": "a_r_data", "axi_r_bits_resp": "a_r_response",
               "transmit_ready": "1'b1"}
     wires, connections = [], []
     for name, (direction, width) in declared.items():
@@ -325,8 +326,7 @@ def main():
                         "Recovery observes retirements. It does not measure fetch delivery latency.",
                         "AXI peer response timing starts at AXI address acceptance, before the platform returns its native response."]
     (output / "summary.json").write_text(json.dumps(report, indent=2) + "\n")
-    scratch = Path("/data/tmp")
-    with tempfile.TemporaryDirectory(prefix="ditdah-e2-fetch-performance-", dir=scratch if scratch.is_dir() else None) as directory:
+    with tempfile.TemporaryDirectory(prefix="ditdah-e2-fetch-performance-") as directory:
         work = Path(directory)
         for (revision, transport), (manifest_path, rtl, source) in selected.items():
             manifest, params, _ = prepared[revision, transport]

@@ -62,6 +62,10 @@ module pmp_data_formal(input clock);
   wire [31:0] observed_csr_data, observed_address, observed_pc, observed_mtvec;
   wire [1:0] observed_size;
   DitDahE2 dut (
+    .clock_clock(clock), .reset_reset(reset),
+    .msip_lines(interrupts_software), .mtip_lines(interrupts_timer), .meip_lines(interrupts_external),
+    .status_sleeping(sleeping), .status_loadUse(loadUse), .status_forward(forward),
+    .status_redirect(redirect), .status_memoryWait(memoryWait),
     .retire_order(), .retire_length(), .retire_insn(),
     .retire_intr(), .retire_rs1(), .retire_rs1Data(),
     .retire_rs2(), .retire_rs2Data(), .retire_memoryReadMask(),

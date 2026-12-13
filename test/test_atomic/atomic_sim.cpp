@@ -124,26 +124,26 @@ int main(int argc, char **argv) {
         std::array<uint32_t, 2> previousDmi{};
         bool completed = false, finished = false;
         uint64_t completionCycle = 0;
-        dut.reset = 1;
+        dut.reset_reset = 1;
 #if DITDAH_E2_ENABLE_DEBUG
         dut.dmi_request_valid = dut.dmi_response_ready = 0;
         dut.dmi_request_bits_address = dut.dmi_request_bits_data = dut.dmi_request_bits_op = 0;
 #endif
-        dut.tick = dut.externalInterrupt = 0;
+        dut.tick_tick = dut.meip_lines = 0;
         dut.transmit_ready = 1;
         dut.axi_aw_ready = dut.axi_w_ready = dut.axi_ar_ready = 0;
         dut.axi_b_valid = dut.axi_r_valid = 0;
-        dut.axi_b_bits_response = dut.axi_r_bits_response = dut.axi_r_bits_data = 0;
+        dut.axi_b_bits_resp = dut.axi_r_bits_resp = dut.axi_r_bits_data = 0;
         dut.competitor_request_valid = dut.competitor_response_ready = 0;
         dut.competitor_request_bits_address = dut.competitor_request_bits_data = 0;
         dut.competitor_request_bits_machine = dut.competitor_request_bits_write = 0;
         dut.competitor_request_bits_mask = dut.competitor_request_bits_size = dut.competitor_request_bits_operation = 0;
-        for (int edge = 0; edge < 4; ++edge) { dut.clock = edge & 1; dut.eval(); }
-        dut.reset = 0;
+        for (int edge = 0; edge < 4; ++edge) { dut.clock_clock = edge & 1; dut.eval(); }
+        dut.reset_reset = 0;
         for (uint64_t cycle = 0; cycle < DITDAH_E2_MAX_CYCLES; ++cycle) {
-            dut.clock = 0;
+            dut.clock_clock = 0;
             dut.transmit_ready = !delay || cycle % 11 == 10;
-            dut.externalInterrupt = externalInterrupt;
+            dut.meip_lines = externalInterrupt;
             const auto action = debugIndex < debugActions.size() ? debugActions[debugIndex] : DebugAction{5, 0, 0, 0};
 #if DITDAH_E2_ENABLE_DEBUG
             dut.dmi_request_valid = !dmiActive && action.kind >= 1 && action.kind <= 3;
@@ -159,7 +159,7 @@ int main(int argc, char **argv) {
             dut.axi_ar_ready = !readActive && (!delay || cycle % 8 == 7 || random() % 3 == 0);
             dut.axi_r_valid = readActive && cycle >= readDue;
             dut.axi_r_bits_data = readData;
-            dut.axi_r_bits_response = readFault ? 3 : 0;
+            dut.axi_r_bits_resp = readFault ? 3 : 0;
             dut.competitor_request_valid = compOffered;
             dut.competitor_request_bits_address = comp.address;
             dut.competitor_request_bits_machine = 1;
@@ -178,9 +178,9 @@ int main(int argc, char **argv) {
                     throw std::runtime_error("Atomic halt did not accept both transactions");
             }
 #endif
-            std::cout << "T " << cycle << ' ' << dut.timeValue << ' ' << unsigned(dut.o_reset)
+            std::cout << "T " << cycle << ' ' << dut.timer_timeValue << ' ' << unsigned(dut.o_reset)
                       << ' ' << unsigned(dut.o_clear) << ' ' << unsigned(dut.o_debug)
-                      << ' ' << unsigned(dut.loadUse) << ' ' << unsigned(dut.forward) << ' ' << unsigned(dut.externalInterrupt) << '\n';
+                      << ' ' << unsigned(dut.status_loadUse) << ' ' << unsigned(dut.status_forward) << ' ' << unsigned(dut.meip_lines) << '\n';
             if (observeHalt) std::cout << "H " << cycle << ' ' << unsigned(dut.o_halt) << '\n';
             std::cout << "B " << cycle << ' ' << unsigned(dut.o_clear);
 #define SRAM(p) \
@@ -244,7 +244,7 @@ int main(int argc, char **argv) {
             NATIVE(2, 'C', console);
             NATIVE(3, 'T', timer);
 #undef NATIVE
-            std::array<uint32_t, 7> arPayload{dut.axi_ar_bits_address, dut.axi_ar_bits_protection};
+            std::array<uint32_t, 7> arPayload{dut.axi_ar_bits_addr, dut.axi_ar_bits_prot};
             if (axi.held && (!dut.axi_ar_valid || arPayload != axi.request)) throw std::runtime_error("Changed blocked AXI read");
             axi.held = dut.axi_ar_valid && !dut.axi_ar_ready;
             axi.request = arPayload;
@@ -256,10 +256,10 @@ int main(int argc, char **argv) {
             if (dut.axi_ar_valid && dut.axi_ar_ready) {
                 if (readActive) throw std::runtime_error("Overlapping AXI read");
                 readActive = true;
-                readFault = uint64_t(dut.axi_ar_bits_address) < DITDAH_E2_ROM_BASE || uint64_t(dut.axi_ar_bits_address) >= uint64_t(DITDAH_E2_ROM_BASE) + DITDAH_E2_ROM_SIZE || (dut.axi_ar_bits_address & 3);
-                readData = rom[dut.axi_ar_bits_address];
+                readFault = uint64_t(dut.axi_ar_bits_addr) < DITDAH_E2_ROM_BASE || uint64_t(dut.axi_ar_bits_addr) >= uint64_t(DITDAH_E2_ROM_BASE) + DITDAH_E2_ROM_SIZE || (dut.axi_ar_bits_addr & 3);
+                readData = rom[dut.axi_ar_bits_addr];
                 readDue = cycle + 1 + (delay ? random() % delay : 0);
-                std::cout << "A " << cycle << " AR " << dut.axi_ar_bits_address << ' ' << unsigned(dut.axi_ar_bits_protection) << '\n';
+                std::cout << "A " << cycle << " AR " << dut.axi_ar_bits_addr << ' ' << unsigned(dut.axi_ar_bits_prot) << '\n';
             }
             if (dut.axi_aw_valid || dut.axi_w_valid) throw std::runtime_error("Atomic SRAM write reached AXI ROM");
             if (dut.competitor_response_valid && dut.competitor_response_ready) {
@@ -346,7 +346,7 @@ int main(int argc, char **argv) {
             }
 #endif
             if (action.kind == 4) debugAdvance = cycle - debugStart >= action.value;
-            dut.clock = 1;
+            dut.clock_clock = 1;
             dut.eval();
             if (debugAdvance) {
                 std::cout << "L " << cycle << ' ' << debugIndex << '\n';

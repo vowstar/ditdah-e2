@@ -246,7 +246,8 @@ def main():
     oracle_checks = check_oracle()
     root = ROOT
     names = ["ditdah_e2/src/Compressed.scala", "ditdah_e2/src/Parameters.scala",
-             "ditdah_e2/src/Interfaces.scala", "test/units/compressed_unit.py", "flake.nix", "flake.lock"]
+             "ditdah_e2/src/Interfaces.scala", "ditdah_e2/src/protocols/StandardProtocols.scala",
+             "test/units/compressed_unit.py", "flake.nix", "flake.lock"]
     names += [str(path.relative_to(root)) for path in sorted((root / "nix").glob("*.nix"))]
     contents = {name: (root / name).read_bytes() for name in names}
     hashes = {name: sha(data) for name, data in contents.items()}
@@ -254,8 +255,7 @@ def main():
     tool_hashes = {name: sha(path.read_bytes()) for name, path in tools.items()}
     vector_text = "".join(f"{raw:04x}\n" for raw in range(65536))
     commands = []
-    scratch = "/data/tmp" if os.access("/data/tmp", os.W_OK) else None
-    with tempfile.TemporaryDirectory(prefix="ditdah-e2-compressed-", dir=scratch) as directory:
+    with tempfile.TemporaryDirectory(prefix="ditdah-e2-compressed-") as directory:
         work = Path(directory)
         for name, data in contents.items():
             target = work / "inputs" / name

@@ -34,8 +34,8 @@ interrupt_csrMepc_before interrupt_csrMepc_after interrupt_csrMepc_writeMask
 interrupt_csrMcause_before interrupt_csrMcause_after interrupt_csrMcause_writeMask
 interrupt_csrMtval_before interrupt_csrMtval_after interrupt_csrMtval_writeMask
 interrupt_pc interrupt_target interrupt_cause mulDiv_start mulDiv_resultValid
-mulDiv_finish mulDiv_cancel mulDiv_pc mulDiv_value loadUse forward redirect
-memoryWait timeValue timerInterrupt softwareInterrupt
+mulDiv_finish mulDiv_cancel mulDiv_pc mulDiv_value status_loadUse status_forward status_redirect
+status_memoryWait timer_timeValue timer_timerInterrupt timer_softwareInterrupt
 """.split())
 
 

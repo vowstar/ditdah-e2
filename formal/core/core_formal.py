@@ -5,7 +5,6 @@
 import argparse
 import hashlib
 import json
-import os
 from pathlib import Path
 import re
 import shutil
@@ -21,8 +20,8 @@ def digest(path):
 
 
 def source_hashes(root):
-    paths = sorted((root / "ditdah_e2/src").glob("*.scala"))
-    paths += sorted((root / "ditdah_e2/src").glob("*.sv"))
+    paths = sorted((root / "ditdah_e2/src").rglob("*.scala"))
+    paths += sorted((root / "ditdah_e2/src").rglob("*.sv"))
     paths += sorted((root / "nix").glob("*.nix"))
     paths += [root / name for name in ("flake.nix", "flake.lock", "scripts/build_rtl.py")]
     return {str(path.relative_to(root)): digest(path) for path in paths}
@@ -202,9 +201,8 @@ def main():
     archived = write_snapshot(args.output, contents)
     bindings["inputDirectory"] = "inputs"
     (args.output / "inputs.json").write_text(json.dumps(bindings, indent=2) + "\n")
-    scratch = "/data/tmp" if os.access("/data/tmp", os.W_OK) else None
     outcomes = []
-    with tempfile.TemporaryDirectory(prefix="ditdah-e2-core-formal-", dir=scratch) as directory:
+    with tempfile.TemporaryDirectory(prefix="ditdah-e2-core-formal-") as directory:
         work = Path(directory)
         frozen = write_snapshot(work, contents)
         check_inputs(tool_inputs)

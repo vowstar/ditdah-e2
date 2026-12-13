@@ -92,11 +92,11 @@ module rvfi_wrapper (
     wire [31:0] data_response_bits_data;
     wire data_response_bits_fault;
     DitDahE2 core (
-        .clock(clock),
-        .reset(reset),
-        .interrupts_software(irq_software),
-        .interrupts_timer(irq_timer),
-        .interrupts_external(irq_external),
+        .clock_clock(clock),
+        .reset_reset(reset),
+        .msip_lines(irq_software),
+        .mtip_lines(irq_timer),
+        .meip_lines(irq_external),
         .timeValue(time_value),
         .interrupt_valid(interrupt_valid),
         .instruction_request_valid(instruction_request_valid),

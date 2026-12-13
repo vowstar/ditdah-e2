@@ -576,7 +576,7 @@ def mutate_atomic(text, kind):
         assert len(re.findall(pattern, text)) == 1, "Atomic clear mutation target changed"
         return re.sub(pattern, r"\g<1>1'b1\2", text)
     assert kind == "reset", "Unknown atomic mutation"
-    pattern = r"(DitDahE2AtomicMemory\s+atomic\s*\(\s*\.clock\s*\(clock\),\s*\.reset\s*\()reset(\))"
+    pattern = r"(DitDahE2AtomicMemory\s+atomic\s*\(\s*\.clock\s*\(clock_clock\),\s*\.reset\s*\()reset_reset(\))"
     assert len(re.findall(pattern, text)) == 1, "Atomic reset mutation target changed"
     return re.sub(pattern, r"\1platformReset\2", text)
 

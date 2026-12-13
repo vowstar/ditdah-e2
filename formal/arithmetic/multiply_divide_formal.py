@@ -54,7 +54,7 @@ def configuration(mode, engine, stability=False):
 
 
 def freeze(root, destination):
-    names = ["ditdah_e2/src/" + name for name in ("MultiplyDivide.scala", "Parameters.scala", "Interfaces.scala", "DebugTransportInterfaces.scala")]
+    names = ["ditdah_e2/src/" + name for name in ("MultiplyDivide.scala", "Parameters.scala", "Interfaces.scala", "protocols/StandardProtocols.scala", "DebugTransportInterfaces.scala")]
     names += ["formal/arithmetic/multiply_divide_formal.py", "formal/arithmetic/multiply_divide_formal.sv", "test/units/multiply_divide_unit.py",
               "flake.nix", "flake.lock"]
     names += [str(path.relative_to(root)) for path in sorted((root / "nix").glob("*.nix"))]
@@ -123,8 +123,7 @@ def main():
              ("elaborate-ditdah-e2", "firld", "firtool", "iverilog", "vvp", "sby", "yosys", "yosys-abc", "z3")}
     tool_hashes = {name: sha(path.read_bytes()) for name, path in tools.items()}
     commands = []
-    scratch = "/data/tmp" if os.access("/data/tmp", os.W_OK) else None
-    with tempfile.TemporaryDirectory(prefix="ditdah-e2-arithmetic-formal-", dir=scratch) as directory:
+    with tempfile.TemporaryDirectory(prefix="ditdah-e2-arithmetic-formal-") as directory:
         work = Path(directory)
         source = work / "source"
         source.mkdir()

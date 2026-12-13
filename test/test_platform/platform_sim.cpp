@@ -74,39 +74,39 @@ int main(int argc, char **argv) {
         bool readFault = false, writeFault = false;
         std::array<Transfer, 4> ports{};
         std::array<Transfer, 3> axiHeld{};
-        dut.reset = 1;
-        dut.tick = dut.externalInterrupt = dut.transmit_ready = 0;
+        dut.reset_reset = 1;
+        dut.tick_tick = dut.meip_lines = dut.transmit_ready = 0;
         dut.axi_aw_ready = dut.axi_w_ready = dut.axi_ar_ready = 0;
         dut.axi_b_valid = dut.axi_r_valid = 0;
-        dut.axi_b_bits_response = dut.axi_r_bits_response = dut.axi_r_bits_data = 0;
-        for (int edge = 0; edge < 4; ++edge) { dut.clock = edge & 1; dut.eval(); }
-        dut.reset = 0;
+        dut.axi_b_bits_resp = dut.axi_r_bits_resp = dut.axi_r_bits_data = 0;
+        for (int edge = 0; edge < 4; ++edge) { dut.clock_clock = edge & 1; dut.eval(); }
+        dut.reset_reset = 0;
         bool completed = false, finished = false;
         uint64_t completionCycle = 0;
         uint64_t instructionOffers = 0, instructionAccepted = 0, instructionCompleted = 0;
         uint64_t completionFrontier = 0;
         for (uint64_t cycle = 0; cycle < 2000000; ++cycle) {
-            dut.clock = 0;
-            dut.tick = cycle % 100 == 99;
+            dut.clock_clock = 0;
+            dut.tick_tick = cycle % 100 == 99;
             dut.transmit_ready = !delay || random() % 7 == 0;
             dut.axi_ar_ready = !ar && !aw && !w && !b && (!delay || random() % 3 == 0);
             dut.axi_aw_ready = !aw && !ar && !b && (!delay || random() % 4 == 0);
             dut.axi_w_ready = !w && !ar && !b && (!delay || random() % 5 == 0);
             dut.axi_r_valid = ar && cycle >= readDue;
             dut.axi_r_bits_data = readData;
-            dut.axi_r_bits_response = readFault ? 3 : 0;
+            dut.axi_r_bits_resp = readFault ? 3 : 0;
             dut.axi_b_valid = b && cycle >= writeDue;
-            dut.axi_b_bits_response = writeFault ? 3 : 0;
+            dut.axi_b_bits_resp = writeFault ? 3 : 0;
             dut.eval();
             if ((dut.o_i_request_valid && dut.o_i_request_bits_operation) ||
                 (dut.o_d_request_valid && dut.o_d_request_bits_operation))
                 throw std::runtime_error("Atomic request requires the shared memory platform");
             if (completed && dut.o_d_request_valid)
                 throw std::runtime_error("Data request after program completion");
-            std::cout << "T " << cycle << ' ' << unsigned(dut.tick) << ' '
-                      << unsigned(dut.transmit_ready) << ' ' << dut.timeValue << ' '
-                      << unsigned(dut.timerInterrupt) << ' ' << unsigned(dut.softwareInterrupt)
-                      << ' ' << unsigned(dut.sleeping) << '\n';
+            std::cout << "T " << cycle << ' ' << unsigned(dut.tick_tick) << ' '
+                      << unsigned(dut.transmit_ready) << ' ' << dut.timer_timeValue << ' '
+                      << unsigned(dut.timer_timerInterrupt) << ' ' << unsigned(dut.timer_softwareInterrupt)
+                      << ' ' << unsigned(dut.status_sleeping) << '\n';
             auto native = [&](unsigned index, char name, bool valid, bool ready,
                               std::array<uint32_t, 6> request, bool rv, bool rr,
                               uint32_t value, bool fault) {
@@ -160,9 +160,9 @@ int main(int argc, char **argv) {
                 previous.held = valid && !ready;
                 previous.request = payload;
             };
-            stable(0, dut.axi_ar_valid, dut.axi_ar_ready, {dut.axi_ar_bits_address, dut.axi_ar_bits_protection, 0, 0, 0});
-            stable(1, dut.axi_aw_valid, dut.axi_aw_ready, {dut.axi_aw_bits_address, dut.axi_aw_bits_protection, 0, 0, 0});
-            stable(2, dut.axi_w_valid, dut.axi_w_ready, {dut.axi_w_bits_data, dut.axi_w_bits_strobe, 0, 0, 0});
+            stable(0, dut.axi_ar_valid, dut.axi_ar_ready, {dut.axi_ar_bits_addr, dut.axi_ar_bits_prot, 0, 0, 0});
+            stable(1, dut.axi_aw_valid, dut.axi_aw_ready, {dut.axi_aw_bits_addr, dut.axi_aw_bits_prot, 0, 0, 0});
+            stable(2, dut.axi_w_valid, dut.axi_w_ready, {dut.axi_w_bits_data, dut.axi_w_bits_strb, 0, 0, 0});
             if (dut.axi_r_valid && dut.axi_r_ready) {
                 std::cout << "A " << cycle << " R " << readData << ' ' << (readFault ? 3 : 0) << '\n';
                 ar = false;
@@ -174,24 +174,24 @@ int main(int argc, char **argv) {
             if (dut.axi_ar_valid && dut.axi_ar_ready) {
                 if (ar || aw || w || b) throw std::runtime_error("AXI read overlapped another transfer");
                 ar = true;
-                readAddress = dut.axi_ar_bits_address;
-                readProtection = dut.axi_ar_bits_protection;
-                readFault = !allows(dut.axi_ar_bits_address, false);
-                readData = memory[dut.axi_ar_bits_address];
+                readAddress = dut.axi_ar_bits_addr;
+                readProtection = dut.axi_ar_bits_prot;
+                readFault = !allows(dut.axi_ar_bits_addr, false);
+                readData = memory[dut.axi_ar_bits_addr];
                 readDue = cycle + 1 + (delay ? random() % delay : 0);
-                std::cout << "A " << cycle << " AR " << dut.axi_ar_bits_address << ' '
-                          << unsigned(dut.axi_ar_bits_protection) << '\n';
+                std::cout << "A " << cycle << " AR " << dut.axi_ar_bits_addr << ' '
+                          << unsigned(dut.axi_ar_bits_prot) << '\n';
             }
             if (dut.axi_aw_valid && dut.axi_aw_ready) {
                 aw = true;
-                writeAddress = dut.axi_aw_bits_address;
+                writeAddress = dut.axi_aw_bits_addr;
                 std::cout << "A " << cycle << " AW " << writeAddress << ' '
-                          << unsigned(dut.axi_aw_bits_protection) << '\n';
+                          << unsigned(dut.axi_aw_bits_prot) << '\n';
             }
             if (dut.axi_w_valid && dut.axi_w_ready) {
                 w = true;
                 writeData = dut.axi_w_bits_data;
-                strobe = dut.axi_w_bits_strobe;
+                strobe = dut.axi_w_bits_strb;
                 std::cout << "A " << cycle << " W " << writeData << ' ' << strobe << '\n';
             }
             if (aw && w && !b) {
@@ -228,7 +228,7 @@ int main(int argc, char **argv) {
             if (dut.interrupt_valid)
                 std::cout << "N " << cycle << ' ' << dut.interrupt_pc << ' ' << dut.interrupt_target
                           << ' ' << dut.interrupt_cause << '\n';
-            dut.clock = 1;
+            dut.clock_clock = 1;
             dut.eval();
             // A running terminal loop need not leave an instruction-port bubble.
             const bool frontierDrained = instructionCompleted >= completionFrontier;

@@ -15,14 +15,14 @@ import build_platform_block as block
 
 
 HEADER = """module DitDahE2PlatformTop(
-  input clock, reset,
-  input [31:0] tick,
+  input clock_clock, reset_reset,
+  input tick_tick,
   output axi_aw_valid,
   input axi_aw_ready,
   output [7:0] transmit_bits,
-  output sleeping,
+  output status_sleeping,
   output [31:0] retire_pc, retire_value,
-  output timerInterrupt
+  output timer_timerInterrupt
 );
 endmodule
 """
@@ -70,22 +70,22 @@ class PlatformBlockTests(unittest.TestCase):
         (directory / "manifest.json").write_text(json.dumps(report, indent=2) + "\n")
 
     def test_exact_emitter_format_and_connections(self):
-        text, kept, hidden = block.emit_wrapper("module DitDahE2PlatformTop(input clock, output [31:0] retire_pc, output sleeping); endmodule")
+        text, kept, hidden = block.emit_wrapper("module DitDahE2PlatformTop(input clock_clock, output [31:0] retire_pc, output status_sleeping); endmodule")
         self.assertEqual(text, """// SPDX-FileCopyrightText: 2026 Huang Rui <vowstar@gmail.com>
 // SPDX-License-Identifier: MIT
 module DitDahE2PlatformBlock(
-  input  clock,
-  output  sleeping
+  input  clock_clock,
+  output  status_sleeping
 );
 wire [31:0] observed_retire_pc;
 DitDahE2PlatformTop fullTop(
-  .clock(clock),
+  .clock_clock(clock_clock),
   .retire_pc(observed_retire_pc),
-  .sleeping(sleeping)
+  .status_sleeping(status_sleeping)
 );
 endmodule
 """)
-        self.assertEqual([p["name"] for p in kept], ["clock", "sleeping"])
+        self.assertEqual([p["name"] for p in kept], ["clock_clock", "status_sleeping"])
         self.assertEqual([p["name"] for p in hidden], ["retire_pc"])
 
     def test_inputs_debug_jtag_and_unknown_outputs_remain_ports(self):
@@ -95,21 +95,21 @@ endmodule
           output [3:0] retire_future, interrupt_future, alarm"""
         text, kept, hidden = block.emit_wrapper(HEADER.replace("\n);", extra + "\n);"))
         names = {p["name"] for p in kept}
-        self.assertTrue({"clock", "reset", "tick", "axi_aw_valid", "axi_aw_ready", "transmit_bits",
-                         "sleeping", "retire_valid", "dmi_request_valid", "dmi_request_ready",
+        self.assertTrue({"clock_clock", "reset_reset", "tick_tick", "axi_aw_valid", "axi_aw_ready", "transmit_bits",
+                         "status_sleeping", "retire_valid", "dmi_request_valid", "dmi_request_ready",
                          "jtag_tck", "jtag_tdo", "jtag_tdoEnable", "retire_future", "interrupt_future", "alarm"} <= names)
-        self.assertEqual({p["name"] for p in hidden}, {"retire_pc", "retire_value", "timerInterrupt"})
+        self.assertEqual({p["name"] for p in hidden}, {"retire_pc", "retire_value", "timer_timerInterrupt"})
         for name in names:
             self.assertIn(f".{name}({name})", text)
         self.assertEqual(next(p["width"] for p in hidden if p["name"] == "retire_value"), "[31:0]")
 
     def test_rejects_ambiguous_or_unsupported_headers(self):
-        for header in ("module Other(input clock); endmodule", HEADER + HEADER,
-                       HEADER.replace("input clock, reset", "input clock, clock"),
-                       HEADER.replace("input clock", "inout clock"),
-                       HEADER.replace("input clock", "input logic clock"),
-                       HEADER.replace("input clock", "input observed_retire_pc"),
-                       HEADER.replace("input clock", "input fullTop")):
+        for header in ("module Other(input clock_clock); endmodule", HEADER + HEADER,
+                       HEADER.replace("input clock_clock, reset_reset", "input clock_clock, clock_clock"),
+                       HEADER.replace("input clock_clock", "inout clock_clock"),
+                       HEADER.replace("input clock_clock", "input logic clock_clock"),
+                       HEADER.replace("input clock_clock", "input observed_retire_pc"),
+                       HEADER.replace("input clock_clock", "input fullTop")):
             with self.subTest(header=header), self.assertRaises(ValueError):
                 block.emit_wrapper(header)
 
@@ -129,7 +129,7 @@ endmodule
             self.assertEqual(report["wrappedManifestHash"], before["manifest.json"])
             self.assertEqual(report["top"], block.BLOCK)
             self.assertEqual(report["wrappedTop"], block.TOP)
-            self.assertEqual(report["internalObservationOutputs"], ["retire_pc", "retire_value", "timerInterrupt"])
+            self.assertEqual(report["internalObservationOutputs"], ["retire_pc", "retire_value", "timer_timerInterrupt"])
             for key, base in (("sourceHashes", "inputs"), ("generatedHashes", "inputs/generated"),
                               ("rtlHashes", "rtl"), ("artifactHashes", "")):
                 for name, value in original[key].items():

@@ -11,7 +11,7 @@ case class Parameters(resetVector: Long = 0, enableM: Boolean = true, enableC: B
                       enableJtag: Boolean = false, jtagIdcode: Option[Long] = None,
                       triggerCount: Int = 0, enableSba: Boolean = false,
                       multiplyBitsPerCycle: Int = 4, axiConcurrent: Boolean = true,
-                      branchPrediction: Boolean = true) extends Parameter:
+                      branchPrediction: Boolean = true, enableFormalLayers: Boolean = false) extends Parameter:
   require(resetVector >= 0 && resetVector <= 0xffffffffL, "resetVector must fit RV32")
   require((resetVector & (if enableC then 1 else 3)) == 0, "resetVector must satisfy instruction alignment")
   require(Set(1, 2, 4).contains(multiplyBitsPerCycle), "multiplyBitsPerCycle must be one, two or four")

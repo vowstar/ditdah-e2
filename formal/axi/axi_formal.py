@@ -5,7 +5,6 @@
 import argparse
 import hashlib
 import json
-import os
 from pathlib import Path
 import re
 import shutil
@@ -52,8 +51,7 @@ def main():
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(data)
     outcomes = []
-    scratch = "/data/tmp" if os.access("/data/tmp", os.W_OK) else None
-    with tempfile.TemporaryDirectory(prefix="ditdah-e2-axi-formal-", dir=scratch) as directory:
+    with tempfile.TemporaryDirectory(prefix="ditdah-e2-axi-formal-") as directory:
         work = Path(directory)
         for name, mode, engine in (("safety", "prove", "abc pdr"), ("reachability", "cover", "smtbmc z3"),
                                    ("wrong-owner", "bmc", "smtbmc z3"), ("wrong-privilege", "bmc", "smtbmc z3"),
@@ -64,7 +62,7 @@ def main():
             if name == "wrong-owner":
                 rtl = mutate_owner(rtl)
             if name == "wrong-privilege":
-                rtl, count = re.subn(r"(assign\s+axi_ar_bits_protection\s*=\s*)([^;]+);", r"\g<1>3'd5;", rtl)
+                rtl, count = re.subn(r"(assign\s+axi_ar_bits_prot\s*=\s*)([^;]+);", r"\g<1>3'd5;", rtl)
                 assert count == 1, "Privilege mutation no longer matches RTL"
             if name == "wrong-atomic":
                 rtl, count = re.subn(r"(wire\s+unsupported(?:_\d+)?\s*=\s*)([^;]+);", r"\g<1>1'b0;", rtl)

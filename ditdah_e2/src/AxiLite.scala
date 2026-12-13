@@ -14,8 +14,8 @@ object AxiLite extends Generator[Parameters, UnitLayers, AxiLiteIO, UnitProbe]:
   override def moduleName(p: Parameters): String = "DitDahE2AxiLite"
   def architecture(p: Parameters) =
     val io = summon[Interface[AxiLiteIO]]
-    given ClockScope = ClockScope.posedge(io.clock)
-    given ResetScope = ResetScope.syncActiveHigh(io.reset)
+    given ClockScope = ClockScope.posedge(io.clock.clock)
+    given ResetScope = ResetScope.syncActiveHigh(io.reset.reset)
     if p.axiConcurrent then
       val ports = Seq(io.instruction, io.data)
       val active = Seq.fill(2)(RegInit(false.B))
@@ -40,8 +40,8 @@ object AxiLite extends Generator[Parameters, UnitLayers, AxiLiteIO, UnitProbe]:
       readRequest :<= requests(0)
       when(selectedRead) { readRequest :<= requests(1) }
       io.axi.ar.valid := readPending(0) | readPending(1)
-      io.axi.ar.bits.address := (readRequest.address.asBits.bits(31, 2) ## 0.B(2)).asUInt
-      io.axi.ar.bits.protection := ((!selectedRead).asBits ## 0.B(1) ## readRequest.machine.asBits).asUInt
+      io.axi.ar.bits.addr := (readRequest.address.asBits.bits(31, 2) ## 0.B(2)).asUInt
+      io.axi.ar.bits.prot := ((!selectedRead).asBits ## 0.B(1) ## readRequest.machine.asBits).asUInt
       val returningRead = readOutstanding(1) & (!readOutstanding(0) | firstReadData)
       io.axi.r.ready := readOutstanding(0) | readOutstanding(1)
       when(io.axi.ar.valid & !io.axi.ar.ready) {
@@ -63,11 +63,11 @@ object AxiLite extends Generator[Parameters, UnitLayers, AxiLiteIO, UnitProbe]:
       when(selectedWrite) { writeRequest :<= requests(1) }
       val writeValid = writeBusy | writePending(0) | writePending(1)
       io.axi.aw.valid := writeValid & !awSent
-      io.axi.aw.bits.address := (writeRequest.address.asBits.bits(31, 2) ## 0.B(2)).asUInt
-      io.axi.aw.bits.protection := ((!selectedWrite).asBits ## 0.B(1) ## writeRequest.machine.asBits).asUInt
+      io.axi.aw.bits.addr := (writeRequest.address.asBits.bits(31, 2) ## 0.B(2)).asUInt
+      io.axi.aw.bits.prot := ((!selectedWrite).asBits ## 0.B(1) ## writeRequest.machine.asBits).asUInt
       io.axi.w.valid := writeValid & !wSent
       io.axi.w.bits.data := writeRequest.data
-      io.axi.w.bits.strobe := writeRequest.mask
+      io.axi.w.bits.strb := writeRequest.mask
       io.axi.b.ready := writeBusy & awSent & wSent
       when(writeValid & !writeBusy) {
         writeBusy := true.B
@@ -90,14 +90,14 @@ object AxiLite extends Generator[Parameters, UnitLayers, AxiLiteIO, UnitProbe]:
         val response = Wire(new MemoryResponse)
         response.data := done(i).?(results(i).data, requests(i).write.?(0.U(32), io.axi.r.bits.data))
         response.fault := done(i).?(results(i).fault,
-          requests(i).write.?(io.axi.b.bits.response =/= 0.U(2), io.axi.r.bits.response =/= 0.U(2)))
+          requests(i).write.?(io.axi.b.bits.resp =/= 0.U(2), io.axi.r.bits.resp =/= 0.U(2)))
         ports(i).response.valid := active(i) & (done(i) | busResult)
         ports(i).response.bits :<= response
         ports(i).request.ready := !active(i) | (ports(i).response.valid & ports(i).response.ready)
         when(io.axi.ar.fire & (selectedRead === owner)) { arSent(i) := true.B }
         when(busResult) {
           results(i).data := requests(i).write.?(0.U(32), io.axi.r.bits.data)
-          results(i).fault := requests(i).write.?(io.axi.b.bits.response =/= 0.U(2), io.axi.r.bits.response =/= 0.U(2))
+          results(i).fault := requests(i).write.?(io.axi.b.bits.resp =/= 0.U(2), io.axi.r.bits.resp =/= 0.U(2))
           done(i) := true.B
         }
         when((ports(i).response.valid & ports(i).response.ready)) {
@@ -139,14 +139,14 @@ object AxiLite extends Generator[Parameters, UnitLayers, AxiLiteIO, UnitProbe]:
       val address = (request.address.asBits.bits(31, 2) ## 0.B(2)).asUInt
       val protection = ((!dataOwner).asBits ## 0.B(1) ## request.machine.asBits).asUInt
       io.axi.aw.valid := active & request.write & !awSent & !done
-      io.axi.aw.bits.address := address
-      io.axi.aw.bits.protection := protection
+      io.axi.aw.bits.addr := address
+      io.axi.aw.bits.prot := protection
       io.axi.w.valid := active & request.write & !wSent & !done
       io.axi.w.bits.data := request.data
-      io.axi.w.bits.strobe := request.mask
+      io.axi.w.bits.strb := request.mask
       io.axi.ar.valid := active & !request.write & !arSent & !done
-      io.axi.ar.bits.address := address
-      io.axi.ar.bits.protection := protection
+      io.axi.ar.bits.addr := address
+      io.axi.ar.bits.prot := protection
       io.axi.b.ready := active & request.write & awSent & wSent & !done
       io.axi.r.ready := active & !request.write & arSent & !done
       when(io.axi.aw.fire) { awSent := true.B }
@@ -154,18 +154,18 @@ object AxiLite extends Generator[Parameters, UnitLayers, AxiLiteIO, UnitProbe]:
       when(io.axi.ar.fire) { arSent := true.B }
       when(io.axi.b.fire) {
         result.data := 0.U(32)
-        result.fault := io.axi.b.bits.response =/= 0.U(2)
+        result.fault := io.axi.b.bits.resp =/= 0.U(2)
         done := true.B
       }
       when(io.axi.r.fire) {
         result.data := io.axi.r.bits.data
-        result.fault := io.axi.r.bits.response =/= 0.U(2)
+        result.fault := io.axi.r.bits.resp =/= 0.U(2)
         done := true.B
       }
 
       val response = Wire(new MemoryResponse)
       response.data := done.?(result.data, request.write.?(0.U(32), io.axi.r.bits.data))
-      response.fault := done.?(result.fault, request.write.?(io.axi.b.bits.response =/= 0.U(2), io.axi.r.bits.response =/= 0.U(2)))
+      response.fault := done.?(result.fault, request.write.?(io.axi.b.bits.resp =/= 0.U(2), io.axi.r.bits.resp =/= 0.U(2)))
       io.instruction.response.valid := responseValid & !dataOwner
       io.data.response.valid := responseValid & dataOwner
       io.instruction.response.bits :<= response
@@ -188,3 +188,30 @@ object AxiLite extends Generator[Parameters, UnitLayers, AxiLiteIO, UnitProbe]:
         request :<= io.instruction.request.bits
         when(selectData) { request :<= io.data.request.bits }
       }
+    DitDahE2Formal.safety(p.enableFormalLayers) {
+      DitDahE2Formal.assertDecoupledStable(
+        io.axi.aw.valid, io.axi.aw.ready,
+        io.axi.aw.bits.addr.asBits ## io.axi.aw.bits.prot.asBits, 35, "axi_aw_stable"
+      )
+      DitDahE2Formal.assertDecoupledStable(
+        io.axi.w.valid, io.axi.w.ready,
+        io.axi.w.bits.data.asBits ## io.axi.w.bits.strb.asBits, 36, "axi_w_stable"
+      )
+      DitDahE2Formal.assertDecoupledStable(
+        io.axi.ar.valid, io.axi.ar.ready,
+        io.axi.ar.bits.addr.asBits ## io.axi.ar.bits.prot.asBits, 35, "axi_ar_stable"
+      )
+      DitDahE2Formal.assertActive(!io.axi.aw.valid | (io.axi.aw.bits.addr.asBits.bits(1, 0) === 0.B(2)), "axi_aw_word_aligned")
+      DitDahE2Formal.assertActive(!io.axi.ar.valid | (io.axi.ar.bits.addr.asBits.bits(1, 0) === 0.B(2)), "axi_ar_word_aligned")
+    }
+    DitDahE2Formal.cover(p.enableFormalLayers) {
+      DitDahE2Formal.coverActive(io.axi.aw.fire, "axi_aw_fire")
+      DitDahE2Formal.coverActive(io.axi.w.fire, "axi_w_fire")
+      DitDahE2Formal.coverActive(io.axi.b.fire, "axi_b_fire")
+      DitDahE2Formal.coverActive(io.axi.ar.fire, "axi_ar_fire")
+      DitDahE2Formal.coverActive(io.axi.r.fire, "axi_r_fire")
+    }
+    DitDahE2Formal.liveness(p.enableFormalLayers) {
+      DitDahE2Formal.assertEventually(io.axi.aw.valid, io.axi.aw.fire, "axi_aw_eventually_fires")
+      DitDahE2Formal.assertEventually(io.axi.ar.valid, io.axi.ar.fire, "axi_ar_eventually_fires")
+    }

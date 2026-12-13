@@ -77,7 +77,7 @@
 
 // SPDX-FileCopyrightText: 2026 Huang Rui <vowstar@gmail.com>
 // SPDX-License-Identifier: MIT
-  wire core_stage_admission_joint = core_geom_sync_epoch || dut._debug_core_stop || dut.sleeping_0 || (dut.mValid && dut.m_fenceI && !dut.m_trap);
+  wire core_stage_admission_joint = core_geom_sync_epoch || dut._debug_core_stop || dut.sleeping || (dut.mValid && dut.m_fenceI && !dut.m_trap);
   wire core_stage_rom_identity = (!dut.xValid || dut.x_word == rom({dut.x_pc[31:2], 2'b00})) && (!dut.mValid || dut.m_instruction_word == rom({dut.m_instruction_pc[31:2], 2'b00}));
   wire core_stage_consume = dut._fetch_output_valid && dut.fetch_output_ready;
   wire core_stage_admission_safe = dut.driveTrap || !core_stage_consume || core_geom_sync_epoch;
@@ -87,7 +87,7 @@
           instruction_address == core_geom_aligned_pc + core_geom_queue_bytes))) &&
         (!dut.fetch.firstValid || dut.fetch.firstWord == rom(core_geom_aligned_pc)) &&
         (!dut.fetch.secondValid || dut.fetch.secondWord == rom(core_geom_aligned_pc + 32'd4))) && core_geom_shape && (!core_geom_sync_epoch || core_geom_geometry) && core_geom_packet_rom) &&
-        (core_geom_sync_epoch || dut._debug_core_stop || dut.sleeping_0 || (dut.mValid && dut.m_fenceI && !dut.m_trap)) &&
+        (core_geom_sync_epoch || dut._debug_core_stop || dut.sleeping || (dut.mValid && dut.m_fenceI && !dut.m_trap)) &&
         ((!dut.xValid || dut.x_word == rom({dut.x_pc[31:2], 2'b00})) && (!dut.mValid || dut.m_instruction_word == rom({dut.m_instruction_pc[31:2], 2'b00}))));
   end
 

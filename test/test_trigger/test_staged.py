@@ -188,8 +188,8 @@ class StagedTests(unittest.TestCase):
             self.assertEqual(contents[run.CORE_WRAPPER].replace(fragment + b"\n", b""), (run.HERE / run.CORE_WRAPPER).read_bytes())
         self.assertEqual(definition("core-store-safety"), definition("core-dpc-safety"))
         older, contents = definition()
-        self.assertEqual(run.sha(contents["plan.tcl"]), "c0568d912c2c518b145b7140667c328230419b66c46ecd524a962413dd3f1b01")
-        self.assertEqual(run.sha(contents[run.CORE_WRAPPER]), "ffdd0c053c6be2047f389f864117daff2a6f5a23841b5276c435cca1ec146a67")
+        self.assertEqual(run.sha(contents["plan.tcl"]), "6aa99ef9098fa30c2242c73e73383313c5fff20e6c8c019ba7b83248835dc98c")
+        self.assertEqual(run.sha(contents[run.CORE_WRAPPER]), "05a64e8fca1bf1ea376175969bb34d25b1a2cea1e428a0869aace48632248cf1")
         self.assertEqual(older["allAssertions"], [*staged.ORIGINALS, *staged.HELPERS])
 
     def test_twelve_legacy_cases_remain_byte_exact(self):
@@ -227,7 +227,7 @@ class StagedTests(unittest.TestCase):
         changed = dict(contents)
         changed[run.CORE_WRAPPER] = b"".join(line for line in contents[run.CORE_WRAPPER].splitlines(keepends=True)
                                           if b".debugExecution_" not in line)
-        self.assertEqual(run.sha(changed[run.CORE_WRAPPER]), "356814749674be99b2c9db6422941c5144bbae3f0702c3ac3dd0e4ce26c5a7d1")
+        self.assertEqual(run.sha(changed[run.CORE_WRAPPER]), "bbe9aa159adfd564717eae12d4b831823a35b2201a596ffb0915e7fae7dcd733")
         with self.assertRaisesRegex(ValueError, "reviewed source"):
             staged.build(plan, changed, collectors()["staged"], collectors()["staged_helpers"])
         for old, new in ((b"core_program_no_injection: assert(core_program_no_injection_I);", b""),

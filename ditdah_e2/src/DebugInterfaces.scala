@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 package ditdah_e2
 
+import me.jiuyang.stdlib.*
 import me.jiuyang.zaozi.*
 import me.jiuyang.zaozi.default.{*, given}
 import me.jiuyang.zaozi.reftpe.*
@@ -53,8 +54,8 @@ class DebugHartStatus extends Bundle:
   val resetPending = Aligned(Bool())
 
 class DebugHartPort extends Bundle:
-  val request = Aligned(new Channel(new DebugHartRequest))
-  val response = Flipped(new Channel(new DebugHartResponse))
+  val request = Aligned(Decoupled(new DebugHartRequest))
+  val response = Flipped(Decoupled(new DebugHartResponse))
   val control = Aligned(new DebugHartControl)
   val status = Flipped(new DebugHartStatus)
 

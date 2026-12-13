@@ -33,10 +33,9 @@ def device_groups():
 
 class PlatformTests(unittest.TestCase):
     def test_observer_uses_the_selected_block_top(self):
-        with tempfile.TemporaryDirectory(prefix="ditdah-e2-observer-",
-                dir="/data/tmp" if Path("/data/tmp").is_dir() else None) as directory:
+        with tempfile.TemporaryDirectory(prefix="ditdah-e2-observer-") as directory:
             rtl = Path(directory)
-            top = "module DitDahE2PlatformTop(input clock, reset, output sleeping, output [31:0] retire_pc); DitDahE2Platform platform(); endmodule\n"
+            top = "module DitDahE2PlatformTop(input clock_clock, reset_reset, output status_sleeping, output [31:0] retire_pc); DitDahE2Platform platform(); endmodule\n"
             (rtl / "DitDahE2PlatformTop.sv").write_text(top)
             (rtl / "DitDahE2Platform.sv").write_text("module DitDahE2Platform; DitDahE2 core(); DitDahE2Console console(); DitDahE2MachineTimer timer(); endmodule\n")
             block = platform.emit_wrapper(top)[0]
@@ -48,7 +47,7 @@ class PlatformTests(unittest.TestCase):
             self.assertIn("assign retire_pc = dut.fullTop.retire_pc;", wrapper)
             self.assertIn("dut.fullTop.platform.core.instruction_request_valid", wrapper)
             self.assertNotIn(".retire_pc(", wrapper)
-            (rtl / "DitDahE2PlatformBlock.sv").write_text(block.replace(".clock(clock)", ".clock(reset)"))
+            (rtl / "DitDahE2PlatformBlock.sv").write_text(block.replace(".clock_clock(clock_clock)", ".clock_clock(reset_reset)"))
             with self.assertRaisesRegex(ValueError, "projection"):
                 platform.observer(rtl, "DitDahE2PlatformBlock")
             with self.assertRaisesRegex(ValueError, "Unsupported"):
@@ -156,12 +155,12 @@ class PlatformTests(unittest.TestCase):
     def test_permission_mutants_change_real_rtl_outputs(self):
         data = "assign data_allowed = size_ok & permitted;"
         self.assertEqual(platform.data_permission_mutant(data), "assign data_allowed = 1'b1;")
-        aw = "assign axi_aw_bits_protection = {~selectedWrite, 1'h0, writeMachine};"
-        ar = "assign axi_ar_bits_protection = {~selectedRead, 1'h0, readMachine};"
+        aw = "assign axi_aw_bits_prot = {~selectedWrite, 1'h0, writeMachine};"
+        ar = "assign axi_ar_bits_prot = {~selectedRead, 1'h0, readMachine};"
         axi = aw + "\n" + ar
         self.assertEqual(platform.axi_privilege_mutant(axi),
-                         "assign axi_aw_bits_protection = ({~selectedWrite, 1'h0, writeMachine} | 3'h1);\n"
-                         "assign axi_ar_bits_protection = ({~selectedRead, 1'h0, readMachine} | 3'h1);")
+                         "assign axi_aw_bits_prot = ({~selectedWrite, 1'h0, writeMachine} | 3'h1);\n"
+                         "assign axi_ar_bits_prot = ({~selectedRead, 1'h0, readMachine} | 3'h1);")
         for changed in (aw, ar, axi + aw, axi + ar):
             with self.subTest(source=changed), self.assertRaisesRegex(AssertionError, "mutation"):
                 platform.axi_privilege_mutant(changed)

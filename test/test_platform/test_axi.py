@@ -149,7 +149,7 @@ class AxiTests(unittest.TestCase):
         with self.assertRaisesRegex(AssertionError, "combinational input-to-output"):
             check_axi_structure(design)
         module["cells"].clear()
-        ports["axi_w_bits_strobe"]["bits"].append(bit)
+        ports["axi_w_bits_strb"]["bits"].append(bit)
         with self.assertRaisesRegex(AssertionError, "ABI changed"):
             check_axi_structure(design)
 

@@ -30,15 +30,15 @@ public:
         uint32_t address, value;
         while (image >> std::hex >> address >> value) memory[address] = value;
         require(image.eof(), "Malformed ROM image");
-        dut.reset = 1;
-        dut.clock = 0;
-        dut.tick = dut.externalInterrupt = 0;
+        dut.reset_reset = 1;
+        dut.clock_clock = 0;
+        dut.tick_tick = dut.meip_lines = 0;
         dut.transmit_ready = 1;
         dut.dmi_request_valid = dut.dmi_response_ready = 0;
         dut.dmi_request_bits_address = dut.dmi_request_bits_data = dut.dmi_request_bits_op = 0;
         dut.axi_ar_ready = dut.axi_aw_ready = dut.axi_w_ready = 0;
         dut.axi_r_valid = dut.axi_b_valid = 0;
-        dut.axi_r_bits_data = dut.axi_r_bits_response = dut.axi_b_bits_response = 0;
+        dut.axi_r_bits_data = dut.axi_r_bits_resp = dut.axi_b_bits_resp = 0;
 #if DITDAH_E2_SBA_ATOMIC
         dut.competitor_request_valid = 0;
         dut.competitor_response_ready = 1;
@@ -47,8 +47,8 @@ public:
         dut.competitor_request_bits_mask = dut.competitor_request_bits_size = 0;
         dut.competitor_request_bits_operation = 0;
 #endif
-        for (unsigned edge = 0; edge < 4; ++edge) { dut.clock = edge & 1; dut.eval(); }
-        dut.reset = 0;
+        for (unsigned edge = 0; edge < 4; ++edge) { dut.clock_clock = edge & 1; dut.eval(); }
+        dut.reset_reset = 0;
     }
 
     bool readable(uint32_t address) const {
@@ -57,15 +57,15 @@ public:
 
     void prepare() {
         require(cycle < 200000, "Platform test cycle limit exceeded");
-        dut.clock = 0;
+        dut.clock_clock = 0;
         dut.axi_ar_ready = !readActive && cycle % 3 != 0;
         dut.axi_aw_ready = !aw && !b && cycle % 4 != 0;
         dut.axi_w_ready = !w && !b && cycle % 5 != 0;
         dut.axi_r_valid = readActive && cycle >= due;
         dut.axi_r_bits_data = readData;
-        dut.axi_r_bits_response = readFault ? 3 : 0;
+        dut.axi_r_bits_resp = readFault ? 3 : 0;
         dut.axi_b_valid = b && cycle >= writeDue;
-        dut.axi_b_bits_response = writeFault ? 3 : 0;
+        dut.axi_b_bits_resp = writeFault ? 3 : 0;
         dut.eval();
     }
 
@@ -108,7 +108,7 @@ public:
         if (dut.axi_r_valid && dut.axi_r_ready) readActive = false;
         if (dut.axi_b_valid && dut.axi_b_ready) b = false;
         if (dut.axi_ar_valid && dut.axi_ar_ready) {
-            const uint32_t address = dut.axi_ar_bits_address;
+            const uint32_t address = dut.axi_ar_bits_addr;
             require(!readActive, "Overlapping AXI reads");
             readActive = true;
             readFault = !readable(address);
@@ -116,11 +116,11 @@ public:
             readData = readFault ? 0 : memory.at(address);
             due = cycle + delay + 1;
         }
-        if (dut.axi_aw_valid && dut.axi_aw_ready) { aw = true; writeAddress = dut.axi_aw_bits_address; }
+        if (dut.axi_aw_valid && dut.axi_aw_ready) { aw = true; writeAddress = dut.axi_aw_bits_addr; }
         if (dut.axi_w_valid && dut.axi_w_ready) {
             w = true;
             writeData = dut.axi_w_bits_data;
-            strobe = dut.axi_w_bits_strobe;
+            strobe = dut.axi_w_bits_strb;
         }
         if (aw && w && !b) {
             writeFault = writeAddress < 0x20000000 || writeAddress >= 0x20010000;
@@ -136,7 +136,7 @@ public:
             b = true;
             writeDue = cycle + delay + 1;
         }
-        dut.clock = 1;
+        dut.clock_clock = 1;
         dut.eval();
         ++cycle;
     }

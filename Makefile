@@ -4,6 +4,8 @@
 export PYTHONDONTWRITEBYTECODE = 1
 CONFIG ?=
 PLATFORM_OUTPUT ?= result/platform
+SYNTHEKE_OUTPUT ?= result/syntheke-platform
+SYNTHEKE_VERIFY_OUTPUT ?= result/syntheke-verification
 PLATFORM_MAP ?= platform.json
 LOCAL_MEMORY_OUTPUT ?= result/local-memory
 LOCAL_MEMORY_MAP ?= platform-local.json
@@ -46,7 +48,7 @@ PROGRAM_CORE_OUTPUT ?= result/program-core
 PROGRAM_COMMERCIAL_OUTPUT ?= result/program-commercial
 PROGRAM_JG_ARGS ?=
 
-.PHONY: rtl platform atomic-platform software verify-signoff verify-formal verify-throughput verify-fetch-performance verify-generic verify-software verify-platform verify-router verify-axi verify-isa verify-isa-m verify-isa-c verify-isa-bit verify-isa-menvcfg verify-multiply verify-bit verify-debug verify-debug-module verify-jtag verify-debug-host verify-trigger verify-trigger-host verify-trigger-commercial verify-debug-commercial verify-debug-abstract-commercial verify-debug-formal verify-debug-latency verify-atomic verify-atomic-memory verify-atomic-formal verify-timer verify-console verify-protection verify-pmp verify-pmp-data verify-interrupts verify-compliance verify-program-buffer verify-program-host verify-program-commercial
+.PHONY: rtl platform atomic-platform syntheke-platform verify-syntheke software verify-signoff verify-formal verify-throughput verify-fetch-performance verify-generic verify-software verify-platform verify-router verify-axi verify-isa verify-isa-m verify-isa-c verify-isa-bit verify-isa-menvcfg verify-multiply verify-bit verify-debug verify-debug-module verify-jtag verify-debug-host verify-trigger verify-trigger-host verify-trigger-commercial verify-debug-commercial verify-debug-abstract-commercial verify-debug-formal verify-debug-latency verify-atomic verify-atomic-memory verify-atomic-formal verify-timer verify-console verify-protection verify-pmp verify-pmp-data verify-interrupts verify-compliance verify-program-buffer verify-program-host verify-program-commercial
 rtl:
 	python3 scripts/build_rtl.py $(if $(CONFIG),--config "$(CONFIG)")
 
@@ -55,6 +57,12 @@ platform:
 
 atomic-platform:
 	python3 scripts/build_atomic_platform.py --platform "$(PLATFORM_MAP)" $(if $(CONFIG),--config "$(CONFIG)") --output "$(PLATFORM_OUTPUT)/design"
+
+syntheke-platform:
+	python3 scripts/build_syntheke_platform.py --platform "$(PLATFORM_MAP)" $(if $(CONFIG),--config "$(CONFIG)") --output "$(SYNTHEKE_OUTPUT)"
+
+verify-syntheke:
+	python3 test/test_platform/verify_syntheke.py --output "$(SYNTHEKE_VERIFY_OUTPUT)"
 
 .PHONY: verify-local-memory verify-local-platform verify-local-sba
 verify-local-memory:

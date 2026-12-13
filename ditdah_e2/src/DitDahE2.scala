@@ -13,11 +13,13 @@ private class PipelineReset extends Bundle:
   val value = Aligned(Reset())
 
 @generator
-object DitDahE2 extends Generator[Parameters, UnitLayers, CoreIO, UnitProbe]:
+object DitDahE2 extends Generator[Parameters, CoreLayers, CoreIO, CoreProbe]:
   override def moduleName(p: Parameters): String = "DitDahE2"
   // Keep retirement observation below the JVM method-size limit.
   private def observeRetirement(body: () => Unit): Unit = body()
   private def connectPrediction(body: () => Unit): Unit = body()
+  private def updatePipeline(body: () => Unit): Unit = body()
+  private def connectSubunits(body: () => Unit): Unit = body()
   private def executeValue(body: () => Referable[UInt]): Referable[UInt] = body()
   private def issueExecution(body: () => Wire[Bool]): Wire[Bool] = body()
   private def triggerActions(p: Parameters, csr: Interface[CsrIO], x: Referable[Instruction],
@@ -70,7 +72,7 @@ object DitDahE2 extends Generator[Parameters, UnitLayers, CoreIO, UnitProbe]:
     io.interrupt.csrMepc :<= csr.epcTrace
     io.interrupt.csrMcause :<= csr.causeTrace
     io.interrupt.csrMtval :<= csr.valueTrace
-    io.sleeping := sleeping
+    io.status.sleeping := sleeping
   private def injectExecution(debug: Interface[DebugHartIO], io: Interface[CoreIO],
       x: Reg[Instruction], xValid: Reg[Bool], xUser: Reg[Bool],
       xInjected: Reg[Bool], xSequence: Reg[UInt], xTruncated: Reg[Bool],
@@ -190,12 +192,12 @@ object DitDahE2 extends Generator[Parameters, UnitLayers, CoreIO, UnitProbe]:
 
   def architecture(p: Parameters) =
     val io = summon[Interface[CoreIO]]
-    given ClockScope = ClockScope.posedge(io.clock)
+    given ClockScope = ClockScope.posedge(io.clock.clock)
     val systemReset = Wire(Bool())
     systemReset := false.B
     val resets = Wire(new PipelineReset)
     val coreReset = resets.value
-    coreReset := (io.reset.asBool | systemReset).asReset
+    coreReset := (io.reset.reset.asBool | systemReset).asReset
     given ResetScope = ResetScope.syncActiveHigh(coreReset)
     val debugStop = Wire(Bool())
     val debugResume = Wire(Bool())
@@ -226,12 +228,14 @@ object DitDahE2 extends Generator[Parameters, UnitLayers, CoreIO, UnitProbe]:
     val programData = Wire(new MemoryPort)
     io.data :<>= programData
     val fetch = Fetch.instantiate(p)
-    fetch.io.clock := io.clock
+    fetch.io.clock := io.clock.clock
     fetch.io.reset := coreReset
     val csr = Csr.instantiate(p)
-    csr.io.clock := io.clock
+    csr.io.clock := io.clock.clock
     csr.io.reset := coreReset
-    csr.io.interrupts :<= io.interrupts
+    csr.io.interrupts.software := io.msip.lines.asBits.bit(0)
+    csr.io.interrupts.timer := io.mtip.lines.asBits.bit(0)
+    csr.io.interrupts.external := io.meip.lines.asBits.bit(0)
     csr.io.timeValue := io.timeValue
     csr.io.debugAccess := debugAccess
     csr.io.debugHalted := debugFreeze
@@ -244,7 +248,7 @@ object DitDahE2 extends Generator[Parameters, UnitLayers, CoreIO, UnitProbe]:
     csr.io.instructionProtection.kind := 2.U(2)
     if p.protectedMode then
       val protection = MemoryProtection.instantiate(p)
-      protection.io.clock := io.clock
+      protection.io.clock := io.clock.clock
       protection.io.reset := coreReset
       protection.io.allowed := csr.io.instructionProtection.allowed
       protection.io.input :<>= fetch.io.memory
@@ -313,7 +317,7 @@ object DitDahE2 extends Generator[Parameters, UnitLayers, CoreIO, UnitProbe]:
     if p.enableA then
       val permissionWrite = complete & m.csr & m.csrWrite & !failed &
         (csr.io.protectionSelected | (m.csrAddress === 0x300.U(12)))
-      io.reservationClear.get := io.reset.asBool | systemReset | trap | interrupt | returning |
+      io.reservationClear.get := io.reset.reset.asBool | systemReset | trap | interrupt | returning |
         permissionWrite | debugEntry | debugResume
       io.dataDebug.get := debugDataOwner
     val finalCause = m.trap.?(m.cause, csrError.?(2.U(32), m.store.?(7.U(32), 5.U(32))))
@@ -504,33 +508,35 @@ object DitDahE2 extends Generator[Parameters, UnitLayers, CoreIO, UnitProbe]:
     io.mulDiv.cancel := false.B
     io.mulDiv.pc := 0.U(32)
     io.mulDiv.value := 0.U(32)
-    if p.enableM then
-      val multiplyDivide = MultiplyDivide.instantiate(p)
-      val arithmeticPending = RegInit(false.B)
-      multiplyDivide.io.clock := io.clock
-      multiplyDivide.io.reset := coreReset
-      multiplyDivide.io.cancel := trap | interrupt | (debugStop & !debugInjectionActive)
-      multiplyDivide.io.request.valid := xValid & isMultiplyDivide & !arithmeticPending &
-        !loadUse & !serialM & !trap & !eligibleInterrupt & !sleeping & !x.fault & (!debugStop | xInjected) & !triggerMatched
-      multiplyDivide.io.request.bits.operation := funct3.asUInt
-      multiplyDivide.io.request.bits.left := a
-      multiplyDivide.io.request.bits.right := b
-      multiplyDivide.io.response.ready := advance & isMultiplyDivide
-      val started = multiplyDivide.io.request.valid & multiplyDivide.io.request.ready
-      val finished = multiplyDivide.io.response.valid & multiplyDivide.io.response.ready
-      arithmeticReady := arithmeticPending & multiplyDivide.io.response.valid
-      arithmeticValue := multiplyDivide.io.response.bits
-      io.mulDiv.start := started
-      io.mulDiv.resultValid := arithmeticPending & multiplyDivide.io.response.valid
-      io.mulDiv.finish := finished
-      io.mulDiv.cancel := arithmeticPending & (trap | interrupt | (debugStop & !debugInjectionActive))
-      io.mulDiv.pc := x.pc
-      io.mulDiv.value := multiplyDivide.io.response.valid.?(multiplyDivide.io.response.bits, 0.U(32))
-      when(started) { arithmeticPending := true.B }
-      when(finished | trap | interrupt | (debugStop & !debugInjectionActive)) { arithmeticPending := false.B }
-    io.loadUse := xValid & loadUse
-    io.forward := advance & (!m.load | returnedLoad) & (match1 | match2)
-    io.memoryWait := mValid & memory & !complete
+    connectSubunits(() => {
+      if p.enableM then
+        val multiplyDivide = MultiplyDivide.instantiate(p)
+        val arithmeticPending = RegInit(false.B)
+        multiplyDivide.io.clock := io.clock.clock
+        multiplyDivide.io.reset := coreReset
+        multiplyDivide.io.cancel := trap | interrupt | (debugStop & !debugInjectionActive)
+        multiplyDivide.io.request.valid := xValid & isMultiplyDivide & !arithmeticPending &
+          !loadUse & !serialM & !trap & !eligibleInterrupt & !sleeping & !x.fault & (!debugStop | xInjected) & !triggerMatched
+        multiplyDivide.io.request.bits.operation := funct3.asUInt
+        multiplyDivide.io.request.bits.left := a
+        multiplyDivide.io.request.bits.right := b
+        multiplyDivide.io.response.ready := advance & isMultiplyDivide
+        val started = multiplyDivide.io.request.valid & multiplyDivide.io.request.ready
+        val finished = multiplyDivide.io.response.valid & multiplyDivide.io.response.ready
+        arithmeticReady := arithmeticPending & multiplyDivide.io.response.valid
+        arithmeticValue := multiplyDivide.io.response.bits
+        io.mulDiv.start := started
+        io.mulDiv.resultValid := arithmeticPending & multiplyDivide.io.response.valid
+        io.mulDiv.finish := finished
+        io.mulDiv.cancel := arithmeticPending & (trap | interrupt | (debugStop & !debugInjectionActive))
+        io.mulDiv.pc := x.pc
+        io.mulDiv.value := multiplyDivide.io.response.valid.?(multiplyDivide.io.response.bits, 0.U(32))
+        when(started) { arithmeticPending := true.B }
+        when(finished | trap | interrupt | (debugStop & !debugInjectionActive)) { arithmeticPending := false.B }
+    })
+    io.status.loadUse := xValid & loadUse
+    io.status.forward := advance & (!m.load | returnedLoad) & (match1 | match2)
+    io.status.memoryWait := mValid & memory & !complete
 
     val sign = bits.bit(31)
     val immI = (sign.?(0xfffff.B(20), 0.B(20)) ## bits.bits(31, 20)).asUInt
@@ -617,7 +623,7 @@ object DitDahE2 extends Generator[Parameters, UnitLayers, CoreIO, UnitProbe]:
     connectPrediction(() => {
       if p.branchPrediction then
         val prediction = BranchPrediction.instantiate(p)
-        prediction.io.clock := io.clock
+        prediction.io.clock := io.clock.clock
         prediction.io.reset := coreReset
         prediction.io.fetchPc := fetch.io.output.bits.pc
         prediction.io.fetchMachine := !csr.io.userMode
@@ -644,96 +650,117 @@ object DitDahE2 extends Generator[Parameters, UnitLayers, CoreIO, UnitProbe]:
       returning.?(csr.io.returnPc, (waiting | synchronized).?(m.nextPc, waking.?(architecturalPc, jump.?(target, sequential))))))
     fetch.io.pause := trap | interrupt | sleeping | waiting | synchronizing | (advance & isFenceI & !fault) | debugStop
     fetch.io.output.ready := (!xValid | advance) & !redirect & !sleeping & !eligibleInterrupt & !debugStop
-    io.redirect := redirect
-    when(complete) { mValid := false.B }
-    when(programData.request.valid & programData.request.ready) { sent := true.B }
-    when(advance) {
-      xValid := false.B
-      mValid := true.B
-      sent := xDataAccepted
-      m.instruction :<= x
-      m.instruction.word := rawInstruction
-      m.rs1 := (use1 & legal & !x.fault).?(rs1, 0.U(5))
-      m.rs1Data := (use1 & legal & !x.fault).?(a, 0.U(32))
-      m.rs2 := (use2 & legal & !x.fault).?(rs2, 0.U(5))
-      m.rs2Data := (use2 & legal & !x.fault).?(b, 0.U(32))
-      m.userMode := xUser
-      m.debugBreak := isDebugBreak
-      m.injected := xInjected
-      m.injectedSequence := xSequence
-      m.injectedBreak := xInjected & isBreak
-      m.nextPc := jump.?(target, sequential)
-      m.rd := bits.bits(11, 7).asUInt
-      m.writes := isImmediate | isRegister | isMultiplyDivide | isBit | isAtomic | isLui | isAuipc | isLoad | isJal | isJalr | isCsr
-      m.value := value
-      m.load := isLoad | isAtomic
-      m.store := isStore | (isAtomic & !isLr)
-      m.atomicOperation := atomicOperation
-      m.address := address
-      m.storeData := value
-      m.size := size
-      m.unsignedLoad := funct3.bit(2)
-      m.csr := isCsr
-      m.csrAddress := bits.bits(31, 20).asUInt
-      m.csrOperation := funct3.bits(1, 0).asUInt
-      m.csrOperand := value
-      m.csrWrite := (funct3.bits(1, 0) === 1.B(2)) | (rs1 =/= 0.U(5))
-      m.csrRead := isCsr & ((funct3.bits(1, 0) =/= 1.B(2)) | (bits.bits(11, 7) =/= 0.B(5)))
-      m.mret := isMret
-      m.wfi := isWfi & !xInjected
-      m.fenceI := isFenceI
-      m.trap := fault
-      m.cause := cause
-      m.tval := (if !p.protectedMode && !p.enableDebug && !p.enableA then
-        (!fault & (isLoad | isStore)).?(address, tval) else tval)
-    }
-    when(fetch.io.output.valid & fetch.io.output.ready) {
-      xValid := true.B
-      x :<= fetch.io.output.bits
-      xDecoded := expanded
-      xEncodingLegal := expansionLegal
-      xUser := csr.io.userMode
-      xInjected := false.B
-      xSequence := 0.U(3)
-      xTruncated := false.B
-    }
-    when(waiting) { sleeping := !localWake & !debugStep }
-    when(waking | trap | interrupt | debugStop | debugResume) { sleeping := false.B }
-    when(trap | interrupt | returning | waiting | waking | synchronized) { xValid := false.B; mValid := false.B }
-    when(debugResume | (debugStop & !xInjected)) { xValid := false.B }
-    if p.enableDebug then
-      val dm = DebugModule.instantiate(p)
-      val debug = DebugHart.instantiate(DebugHartParameters(p.resetVector, p.enableC, p.protectedMode))
-      dm.io.clock := io.clock
-      dm.io.reset := io.reset
-      if p.enableSba then io.systemBus.get :<>= dm.io.systemBus.get
-      if p.enableJtag then DitDahE2DebugTransport.connect(p, io.clock, io.reset, io.jtag.get, dm.io.dmi)
-      else dm.io.dmi :<>= io.dmi.get
-      debug.io.clock := io.clock
-      debug.io.reset := io.reset
-      debug.io.debug :<>= dm.io.hart
-      debug.io.core.empty := !mValid
-      debug.io.core.fetchIdle := fetch.io.idle
-      debug.io.core.architecturalPc := architecturalPc
-      debug.io.core.userMode := csr.io.userMode
-      debug.io.core.completed := complete & !debugBreakpoint & !m.injected
-      debug.io.core.breakpoint := debugBreakpoint | triggerDebug
-      debug.io.core.breakpointPc := triggerDebug.?(x.pc, m.instruction.pc)
-      debugStop := debug.io.core.stop
-      debugResume := debug.io.core.resume
-      debugResumePc := debug.io.core.resumePc
-      debugResumeUser := debug.io.core.resumeUser
-      debugStep := debug.io.core.singleStep
-      debugFreeze := debug.io.core.freezeCounters
-      debugAccess := debug.io.debug.status.halted
-      debugBreakMachine := debug.io.core.ebreakMachine
-      debugBreakUser := debug.io.core.ebreakUser
-      debugInjectionActive := debug.io.core.injectionActive
-      debugEntry := debug.io.core.entry
-      debugLocalRead := debug.io.core.localCsr.readData
-      systemReset := debug.io.core.coreReset
-      io.systemReset.get := systemReset
-      injectExecution(debug.io, io, x, xValid, xUser, xInjected, xSequence, xTruncated,
-        xDecoded, xEncodingLegal, frontWord, frontLength, expanded, expansionLegal, m, mValid,
-        complete, failed, actualWriteback, writeback, debugLocalSelected, debugStop, debugResume, coreReset)
-      debugBackend(debug.io, csr.io, io, registers, debugAccess, debugInjectionActive, debugDataOwner, programData)
+    io.status.redirect := redirect
+    updatePipeline(() => {
+      when(complete) { mValid := false.B }
+      when(programData.request.valid & programData.request.ready) { sent := true.B }
+      when(advance) {
+        xValid := false.B
+        mValid := true.B
+        sent := xDataAccepted
+        m.instruction :<= x
+        m.instruction.word := rawInstruction
+        m.rs1 := (use1 & legal & !x.fault).?(rs1, 0.U(5))
+        m.rs1Data := (use1 & legal & !x.fault).?(a, 0.U(32))
+        m.rs2 := (use2 & legal & !x.fault).?(rs2, 0.U(5))
+        m.rs2Data := (use2 & legal & !x.fault).?(b, 0.U(32))
+        m.userMode := xUser
+        m.debugBreak := isDebugBreak
+        m.injected := xInjected
+        m.injectedSequence := xSequence
+        m.injectedBreak := xInjected & isBreak
+        m.nextPc := jump.?(target, sequential)
+        m.rd := bits.bits(11, 7).asUInt
+        m.writes := isImmediate | isRegister | isMultiplyDivide | isBit | isAtomic | isLui | isAuipc | isLoad | isJal | isJalr | isCsr
+        m.value := value
+        m.load := isLoad | isAtomic
+        m.store := isStore | (isAtomic & !isLr)
+        m.atomicOperation := atomicOperation
+        m.address := address
+        m.storeData := value
+        m.size := size
+        m.unsignedLoad := funct3.bit(2)
+        m.csr := isCsr
+        m.csrAddress := bits.bits(31, 20).asUInt
+        m.csrOperation := funct3.bits(1, 0).asUInt
+        m.csrOperand := value
+        m.csrWrite := (funct3.bits(1, 0) === 1.B(2)) | (rs1 =/= 0.U(5))
+        m.csrRead := isCsr & ((funct3.bits(1, 0) =/= 1.B(2)) | (bits.bits(11, 7) =/= 0.B(5)))
+        m.mret := isMret
+        m.wfi := isWfi & !xInjected
+        m.fenceI := isFenceI
+        m.trap := fault
+        m.cause := cause
+        m.tval := (if !p.protectedMode && !p.enableDebug && !p.enableA then
+          (!fault & (isLoad | isStore)).?(address, tval) else tval)
+      }
+      when(fetch.io.output.valid & fetch.io.output.ready) {
+        xValid := true.B
+        x :<= fetch.io.output.bits
+        xDecoded := expanded
+        xEncodingLegal := expansionLegal
+        xUser := csr.io.userMode
+        xInjected := false.B
+        xSequence := 0.U(3)
+        xTruncated := false.B
+      }
+      when(waiting) { sleeping := !localWake & !debugStep }
+      when(waking | trap | interrupt | debugStop | debugResume) { sleeping := false.B }
+      when(trap | interrupt | returning | waiting | waking | synchronized) { xValid := false.B; mValid := false.B }
+      when(debugResume | (debugStop & !xInjected)) { xValid := false.B }
+    })
+    connectSubunits(() => {
+      if p.enableDebug then
+        val dm = DebugModule.instantiate(p)
+        val debug = DebugHart.instantiate(DebugHartParameters(p.resetVector, p.enableC, p.protectedMode))
+        dm.io.clock := io.clock.clock
+        dm.io.reset := io.reset.reset
+        if p.enableSba then io.systemBus.get :<>= dm.io.systemBus.get
+        if p.enableJtag then DitDahE2DebugTransport.connect(p, io.clock, io.reset, io.jtag.get, dm.io.dmi)
+        else dm.io.dmi :<>= io.dmi.get
+        debug.io.clock := io.clock.clock
+        debug.io.reset := io.reset.reset
+        debug.io.debug :<>= dm.io.hart
+        debug.io.core.empty := !mValid
+        debug.io.core.fetchIdle := fetch.io.idle
+        debug.io.core.architecturalPc := architecturalPc
+        debug.io.core.userMode := csr.io.userMode
+        debug.io.core.completed := complete & !debugBreakpoint & !m.injected
+        debug.io.core.breakpoint := debugBreakpoint | triggerDebug
+        debug.io.core.breakpointPc := triggerDebug.?(x.pc, m.instruction.pc)
+        debugStop := debug.io.core.stop
+        debugResume := debug.io.core.resume
+        debugResumePc := debug.io.core.resumePc
+        debugResumeUser := debug.io.core.resumeUser
+        debugStep := debug.io.core.singleStep
+        debugFreeze := debug.io.core.freezeCounters
+        debugAccess := debug.io.debug.status.halted
+        debugBreakMachine := debug.io.core.ebreakMachine
+        debugBreakUser := debug.io.core.ebreakUser
+        debugInjectionActive := debug.io.core.injectionActive
+        debugEntry := debug.io.core.entry
+        debugLocalRead := debug.io.core.localCsr.readData
+        systemReset := debug.io.core.coreReset
+        io.systemReset.get.reset := systemReset.asReset
+        injectExecution(debug.io, io, x, xValid, xUser, xInjected, xSequence, xTruncated,
+          xDecoded, xEncodingLegal, frontWord, frontLength, expanded, expansionLegal, m, mValid,
+          complete, failed, actualWriteback, writeback, debugLocalSelected, debugStop, debugResume, coreReset)
+        debugBackend(debug.io, csr.io, io, registers, debugAccess, debugInjectionActive, debugDataOwner, programData)
+    })
+    connectSubunits(() => {
+      DitDahE2Formal.safety(p.enableFormalLayers) {
+        val alignMask = if p.enableC then 1.U(32) else 3.U(32)
+        DitDahE2Formal.assertActive(!(io.retire.valid & io.retire.writes) | (io.retire.rd =/= 0.U(5)), "core_retire_x0_never_written")
+        DitDahE2Formal.assertActive(!(io.retire.valid & io.retire.trap) | !io.retire.writes, "core_trap_never_writes_rd")
+        DitDahE2Formal.assertActive(!io.status.sleeping | !io.retire.valid, "core_sleep_no_retire")
+        DitDahE2Formal.assertActive(
+          !(io.retire.valid & !io.retire.trap) | ((io.retire.nextPc.asBits & alignMask.asBits).asUInt === 0.U(32)),
+          "core_retire_nextpc_aligned"
+        )
+      }
+      DitDahE2Formal.cover(p.enableFormalLayers) {
+        DitDahE2Formal.coverActive(io.retire.valid, "core_retire_valid")
+        DitDahE2Formal.coverActive(io.retire.valid & io.retire.trap, "core_retire_trap")
+        DitDahE2Formal.coverActive(io.interrupt.valid, "core_interrupt_taken")
+      }
+    })

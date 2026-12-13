@@ -162,3 +162,19 @@ object DitDahE2Trigger extends Generator[Parameters, UnitLayers, TriggerIO, Unit
       mpte := mte
       mte := false.B
     }
+    DitDahE2Formal.safety(p.enableFormalLayers) {
+      DitDahE2Formal.assertActive(!(io.core.nativeAction & io.core.debugAction), "trigger_actions_exclusive")
+      DitDahE2Formal.assertActive(!io.core.matched | (io.core.valid & !io.core.debug), "trigger_match_requires_valid_non_debug")
+      DitDahE2Formal.assertActive(!(io.core.nativeAction | io.core.debugAction) | (io.core.matched & io.core.ready), "trigger_action_requires_match_ready")
+      DitDahE2Formal.assertActive(!(io.core.matched & io.core.ready) | (io.core.nativeAction | io.core.debugAction), "trigger_match_ready_drives_action")
+      for index <- 0 until 2 do
+        val prevDmode = RegInit(false.B)
+        val prevNonDebug = RegInit(false.B)
+        prevDmode := dmode(index)
+        prevNonDebug := !io.debugAccess
+        DitDahE2Formal.assertActive(!(prevDmode & prevNonDebug) | dmode(index), s"trigger_dmode_protected_$index")
+    }
+    DitDahE2Formal.cover(p.enableFormalLayers) {
+      DitDahE2Formal.coverActive(io.core.nativeAction, "trigger_native_action")
+      DitDahE2Formal.coverActive(io.core.debugAction, "trigger_debug_action")
+    }

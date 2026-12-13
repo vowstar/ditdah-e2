@@ -166,8 +166,8 @@ int main(int argc, char **argv) {
         const unsigned requestedPort = argc == 6 ? std::stoul(argv[5]) : 0;
         if (requestedPort > 65535) throw std::runtime_error("Invalid remote bitbang port");
 
-        dut.clock = dut.jtag_tck = dut.jtag_tdi = 0;
-        dut.reset = 1;
+        dut.clock_clock = dut.jtag_tck = dut.jtag_tdi = 0;
+        dut.reset_reset = 1;
         dut.jtag_trstN = 0;
         dut.jtag_tms = 1;
         dut.instruction_request_ready = dut.data_request_ready = 0;
@@ -180,13 +180,13 @@ int main(int argc, char **argv) {
         dut.systemBus_response_bits_data = 0;
         dut.systemBus_response_bits_fault = 0;
 #endif
-        dut.interrupts_software = dut.interrupts_timer = dut.interrupts_external = 0;
+        dut.msip_lines = dut.mtip_lines = dut.meip_lines = 0;
         dut.timeValue = 0;
         for (int edge = 0; edge < 4; ++edge) {
-            dut.clock = edge & 1;
+            dut.clock_clock = edge & 1;
             dut.eval();
         }
-        dut.clock = 0;
+        dut.clock_clock = 0;
         dut.jtag_trstN = 1;
         dut.eval();
 
@@ -254,7 +254,7 @@ int main(int argc, char **argv) {
                     sendByte(client, dut.jtag_tdo ? '1' : '0');
                 } else if (value >= 'r' && value <= 'u') {
                     const unsigned resets = value - 'r';
-                    dut.reset = resets & 1;
+                    dut.reset_reset = resets & 1;
                     dut.jtag_trstN = !(resets & 2);
                     if (!dut.jtag_trstN) tap.resetNow();
                     dut.eval();
@@ -266,17 +266,17 @@ int main(int argc, char **argv) {
             }
             if (finished) break;
 
-            dut.clock = 0;
+            dut.clock_clock = 0;
             dut.timeValue = cycle;
-            if (dut.reset) {
+            if (dut.reset_reset) {
                 instruction = data = Port{};
 #ifdef E2_SYSTEM_BUS
                 systemBus = Port{};
 #endif
                 tap.invalidateHartState();
             }
-            dut.instruction_request_ready = !dut.reset && !instruction.active && (!delay || random() % 3 == 0);
-            dut.data_request_ready = !dut.reset && !data.active && (!delay || random() % 3 == 0);
+            dut.instruction_request_ready = !dut.reset_reset && !instruction.active && (!delay || random() % 3 == 0);
+            dut.data_request_ready = !dut.reset_reset && !data.active && (!delay || random() % 3 == 0);
             dut.instruction_response_valid = instruction.active && cycle >= instruction.due;
             dut.data_response_valid = data.active && cycle >= data.due;
             dut.instruction_response_bits_data = instruction.data;
@@ -284,27 +284,27 @@ int main(int argc, char **argv) {
             dut.instruction_response_bits_fault = instruction.fault;
             dut.data_response_bits_fault = data.fault;
 #ifdef E2_SYSTEM_BUS
-            dut.systemBus_request_ready = !dut.reset && !systemBus.active && (!delay || random() % 3 == 0);
+            dut.systemBus_request_ready = !dut.reset_reset && !systemBus.active && (!delay || random() % 3 == 0);
             dut.systemBus_response_valid = systemBus.active && cycle >= systemBus.due;
             dut.systemBus_response_bits_data = systemBus.data;
             dut.systemBus_response_bits_fault = systemBus.fault;
 #endif
             dut.eval();
-            if (dut.systemReset && (instruction.active || data.active
+            if (dut.systemReset_reset && (instruction.active || data.active
 #ifdef E2_SYSTEM_BUS
                                     || systemBus.active
 #endif
                                     ))
                 throw std::runtime_error("Debug reset crossed an accepted native transfer");
-            if (bool(dut.reset) != previousExternal) {
-                externalResets += dut.reset;
-                std::cout << "Z " << cycle << ' ' << unsigned(dut.reset) << ' ' << unsigned(dut.systemReset) << '\n';
-                previousExternal = dut.reset;
+            if (bool(dut.reset_reset) != previousExternal) {
+                externalResets += dut.reset_reset;
+                std::cout << "Z " << cycle << ' ' << unsigned(dut.reset_reset) << ' ' << unsigned(dut.systemReset_reset) << '\n';
+                previousExternal = dut.reset_reset;
             }
-            if (bool(dut.systemReset) != previousDebug) {
-                debugResets += dut.systemReset;
-                std::cout << "Z " << cycle << ' ' << unsigned(dut.reset) << ' ' << unsigned(dut.systemReset) << '\n';
-                previousDebug = dut.systemReset;
+            if (bool(dut.systemReset_reset) != previousDebug) {
+                debugResets += dut.systemReset_reset;
+                std::cout << "Z " << cycle << ' ' << unsigned(dut.reset_reset) << ' ' << unsigned(dut.systemReset_reset) << '\n';
+                previousDebug = dut.systemReset_reset;
                 tap.invalidateHartState();
             }
             if ((dut.instruction_request_valid && dut.instruction_request_bits_operation) ||
@@ -312,7 +312,7 @@ int main(int argc, char **argv) {
                 throw std::runtime_error("Unexpected atomic memory request");
             auto observe = [&](Port &port, char name, bool valid, bool ready, Request request,
                                bool responseValid, bool responseReady) {
-                const bool reset = dut.reset || (name != 'B' && dut.systemReset);
+                const bool reset = dut.reset_reset || (name != 'B' && dut.systemReset_reset);
                 if (!reset && port.held && (!valid || !(request == port.previous)))
                     throw std::runtime_error("Native request changed under backpressure");
                 if (responseValid && responseReady) {
@@ -374,7 +374,7 @@ int main(int argc, char **argv) {
                           << ' ' << dut.retire_value << ' ' << unsigned(dut.retire_trap) << ' ' << dut.retire_cause
                           << ' ' << dut.retire_tval << ' ' << unsigned(dut.retire_userMode) << '\n';
             }
-            dut.clock = 1;
+            dut.clock_clock = 1;
             dut.eval();
         }
         if (!finished) throw std::runtime_error("Host simulation exceeded its cycle limit");

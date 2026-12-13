@@ -114,3 +114,20 @@ object AtomicMemory extends Generator[AtomicParameters, AtomicLayers, AtomicMemo
       when(write & (reservedAddress === wordAddress)) { reserved := false.B }
     }
     when(io.clearReservation) { reserved := false.B }
+    DitDahE2Formal.safety(p.enableFormalLayers) {
+      val prevClear = RegInit(false.B)
+      prevClear := io.clearReservation
+      DitDahE2Formal.assertActive(!prevClear | !reserved, "atomic_clear_drops_reservation")
+      DitDahE2Formal.assertActive(!(sc & !success) | (memory.io.writeMask === 0.U(4)), "atomic_failed_sc_no_write")
+      for (port, name) <- Seq((io.data, "data"), (io.competitor, "competitor")) do
+        DitDahE2Formal.assertDecoupledStable(
+          port.response.valid, port.response.ready,
+          port.response.bits.data.asBits ## port.response.bits.fault.asBits, 33, s"atomic_${name}_resp_stable"
+        )
+    }
+    DitDahE2Formal.cover(p.enableFormalLayers) {
+      DitDahE2Formal.coverActive(complete & !fault & (requestedOperation === 1.U(4)), "atomic_lr_w")
+      DitDahE2Formal.coverActive(complete & !fault & sc & success, "atomic_sc_w_success")
+      DitDahE2Formal.coverActive(complete & !fault & sc & !success, "atomic_sc_w_fail")
+      DitDahE2Formal.coverActive(complete & !fault & (requestedOperation >= 3.U(4)), "atomic_amo_w")
+    }

@@ -47,6 +47,11 @@ module debug_latency_formal #(parameter TARGET = 0, PREFIX = 16, PROPERTY = 0, S
   wire [1:0] dmi_response_bits_status;
   wire observed_halted, observed_resume, observed_ack, observed_stop, observed_m_valid, observed_step;
   DitDahE2 dut (
+    .clock_clock(clock), .reset_reset(reset),
+    .msip_lines(interrupts_software), .mtip_lines(interrupts_timer), .meip_lines(interrupts_external),
+    .systemReset_reset(systemReset),
+    .status_sleeping(sleeping), .status_loadUse(loadUse), .status_forward(forward),
+    .status_redirect(redirect), .status_memoryWait(memoryWait),
     .retire_order(), .retire_length(), .retire_insn(),
     .retire_intr(), .retire_rs1(), .retire_rs1Data(),
     .retire_rs2(), .retire_rs2Data(), .retire_memoryReadMask(),

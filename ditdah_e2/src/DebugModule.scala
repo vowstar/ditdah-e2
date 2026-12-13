@@ -252,3 +252,20 @@ object DebugModule extends Generator[Parameters, UnitLayers, DebugModuleIO, Unit
       commandValid := false.B
       auto := 0.U(18)
     }
+    DitDahE2Formal.safety(p.enableFormalLayers) {
+      DitDahE2Formal.assertActive(
+        io.hart.control.active | (!io.hart.control.halt & !io.hart.control.resume & !io.hart.control.reset & !io.hart.control.haltOnReset),
+        "dm_inactive_clears_controls"
+      )
+      DitDahE2Formal.assertActive(!(io.hart.control.halt & io.hart.control.resume), "dm_halt_resume_exclusive")
+      DitDahE2Formal.assertDecoupledStable(
+        io.dmi.response.valid, io.dmi.response.ready,
+        io.dmi.response.bits.data.asBits ## io.dmi.response.bits.status.asBits, 34, "dm_dmi_resp_stable"
+      )
+    }
+    DitDahE2Formal.cover(p.enableFormalLayers) {
+      DitDahE2Formal.coverActive(io.hart.control.halt, "dm_halt_asserted")
+      DitDahE2Formal.coverActive(io.hart.control.resume, "dm_resume_asserted")
+      DitDahE2Formal.coverActive(io.hart.request.valid, "dm_hart_request")
+      DitDahE2Formal.coverActive(io.dmi.response.valid, "dm_dmi_response")
+    }

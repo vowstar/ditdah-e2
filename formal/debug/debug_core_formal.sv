@@ -44,6 +44,11 @@ module debug_core_formal #(parameter TARGET = 0)(input clock);
   wire observed_halted, observed_resume, observed_step;
   wire [31:0] observed_dpc;
   DitDahE2 dut (
+    .clock_clock(clock), .reset_reset(reset),
+    .msip_lines(interrupts_software), .mtip_lines(interrupts_timer), .meip_lines(interrupts_external),
+    .systemReset_reset(systemReset),
+    .status_sleeping(sleeping), .status_loadUse(loadUse), .status_forward(forward),
+    .status_redirect(redirect), .status_memoryWait(memoryWait),
     .retire_order(), .retire_length(), .retire_insn(),
     .retire_intr(), .retire_rs1(), .retire_rs1Data(),
     .retire_rs2(), .retire_rs2Data(), .retire_memoryReadMask(),

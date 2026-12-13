@@ -5,7 +5,6 @@
 import argparse
 import hashlib
 import json
-import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -80,8 +79,8 @@ def inputs():
 
 
 def rtl_source_inputs(root):
-    paths = sorted((root / "ditdah_e2/src").glob("*.scala"))
-    paths += sorted((root / "ditdah_e2/src").glob("*.sv"))
+    paths = sorted((root / "ditdah_e2/src").rglob("*.scala"))
+    paths += sorted((root / "ditdah_e2/src").rglob("*.sv"))
     paths += sorted((root / "nix").glob("*.nix"))
     paths += [root / name for name in ("flake.nix", "flake.lock", "scripts/build_rtl.py")]
     return {str(path.relative_to(root)): digest(path) for path in paths}
@@ -142,10 +141,9 @@ def main():
                         enable_zba=manifest["parameters"].get("enableZba", False),
                         enable_zbb=manifest["parameters"].get("enableZbb", False),
                         enable_zbs=manifest["parameters"].get("enableZbs", False))
-    scratch = "/data/tmp" if os.access("/data/tmp", os.W_OK) else None
     results = []
     controls = 0
-    with tempfile.TemporaryDirectory(prefix="ditdah-e2-software-sim-", dir=scratch) as directory:
+    with tempfile.TemporaryDirectory(prefix="ditdah-e2-software-sim-") as directory:
         work = Path(directory)
         command = ["verilator", "--cc", "--exe", "--build", "-j", "2", "--top-module", "DitDahE2",
                    "--Mdir", str(work / "obj"), "-CFLAGS", "-std=c++17",

@@ -104,7 +104,7 @@ GROUP_PROBE_STRATEGY = {
 }
 CORE_INITIAL_STATE = {
     "profile": "source-cold-reset121",
-    "resetExpressionSha256": "b286cb142b863800fd8a29303793e4563502e5c5930e27b22ee3699e325de183",
+    "resetExpressionSha256": "ba5f0aceac5f9dfbcaac2d2bc00b6360f01b2240deafcbbd8a25408756b7b9a2",
     "resetFacts": 121,
     "resetGprs": 31,
     "addedResetFacts": 52,
@@ -248,13 +248,13 @@ def mutate(contents, name):
         return changed
     elif name == "negative-multiply-start":
         filename = CORE_RTL
-        target = (r"& ~eligibleInterrupt & ~sleeping_0 & ~x_fault"
+        target = (r"(& ~eligibleInterrupt & ~sleeping(?:_\d+)? & ~x_fault)"
                   r"( & ~_debug_core_stop| & \(~_debug_core_stop \| xInjected\))"
                   r"\n    & ~_csr_trigger_matched;")
-        replacement = r"& ~eligibleInterrupt & ~sleeping_0 & ~x_fault\1;"
+        replacement = r"\1\2;"
     elif name == "negative-older-priority":
         filename = CORE_RTL
-        target = r"(_GEN_\d+) = redirect_0 \| returning \| waiting \| waking \| synchronized;"
+        target = r"(_GEN_\d+) = redirect(?:_\d+)? \| returning \| waiting \| waking \| synchronized;"
         replacement = r"\1 = 1'h0;"
     else:
         raise ValueError("Unknown trigger mutation")

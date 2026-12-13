@@ -13,17 +13,17 @@ module axi_formal #(parameter CONCURRENT = 1)(input clock);
   (* anyseq *) reg [1:0] instruction_request_bits_size, data_request_bits_size;
   (* anyseq *) reg instruction_response_ready, data_response_ready;
   (* anyseq *) reg axi_aw_ready, axi_w_ready, axi_ar_ready, axi_b_valid, axi_r_valid;
-  (* anyseq *) reg [1:0] axi_b_bits_response, axi_r_bits_response;
+  (* anyseq *) reg [1:0] axi_b_bits_resp, axi_r_bits_resp;
   (* anyseq *) reg [31:0] axi_r_bits_data;
   wire instruction_request_ready, data_request_ready;
   wire instruction_response_valid, instruction_response_bits_fault;
   wire data_response_valid, data_response_bits_fault;
   wire [31:0] instruction_response_bits_data, data_response_bits_data;
   wire axi_aw_valid, axi_w_valid, axi_ar_valid, axi_b_ready, axi_r_ready;
-  wire [31:0] axi_aw_bits_address, axi_w_bits_data, axi_ar_bits_address;
-  wire [2:0] axi_aw_bits_protection, axi_ar_bits_protection;
-  wire [3:0] axi_w_bits_strobe;
-  DitDahE2AxiLite dut(.*);
+  wire [31:0] axi_aw_bits_addr, axi_w_bits_data, axi_ar_bits_addr;
+  wire [2:0] axi_aw_bits_prot, axi_ar_bits_prot;
+  wire [3:0] axi_w_bits_strb;
+  DitDahE2AxiLite dut(.clock_clock(clock), .reset_reset(reset), .*);
 
   reg [1:0] outstanding = 0, write = 0, machine = 0, rejected = 0, bus_done = 0;
   reg [1:0] ar_seen = 0;
@@ -43,7 +43,7 @@ module axi_formal #(parameter CONCURRENT = 1)(input clock);
   wire ar = axi_ar_valid && axi_ar_ready;
   wire br = axi_b_valid && axi_b_ready;
   wire rr = axi_r_valid && axi_r_ready;
-  wire issuing_read = !axi_ar_bits_protection[2];
+  wire issuing_read = !axi_ar_bits_prot[2];
   wire returning_read = read_head ? read_owner1 : read_owner0;
   wire ir_bus = rr && !returning_read;
   wire dr_bus = rr && returning_read;
@@ -67,8 +67,8 @@ module axi_formal #(parameter CONCURRENT = 1)(input clock);
       assume (!axi_b_valid || (outstanding[1] && write[1] && aw_seen && w_seen && !bus_done[1]));
       assume (!axi_r_valid || (read_count != 0 && outstanding[returning_read] &&
                               ar_seen[returning_read] && !bus_done[returning_read]));
-      assume (!axi_b_valid || axi_b_bits_response != 2'b01);
-      assume (!axi_r_valid || axi_r_bits_response != 2'b01);
+      assume (!axi_b_valid || axi_b_bits_resp != 2'b01);
+      assume (!axi_r_valid || axi_r_bits_resp != 2'b01);
       if (past_valid && !$past(reset)) begin
         if ($past(instruction_request_valid && !instruction_request_ready)) begin
           assume (instruction_request_valid);
@@ -82,14 +82,14 @@ module axi_formal #(parameter CONCURRENT = 1)(input clock);
                            data_request_bits_data, data_request_bits_mask, data_request_bits_size,
                            data_request_bits_machine, data_request_bits_operation}));
         end
-        if ($past(axi_b_valid && !axi_b_ready)) assume (axi_b_valid && $stable(axi_b_bits_response));
-        if ($past(axi_r_valid && !axi_r_ready)) assume (axi_r_valid && $stable({axi_r_bits_response, axi_r_bits_data}));
+        if ($past(axi_b_valid && !axi_b_ready)) assume (axi_b_valid && $stable(axi_b_bits_resp));
+        if ($past(axi_r_valid && !axi_r_ready)) assume (axi_r_valid && $stable({axi_r_bits_resp, axi_r_bits_data}));
         if ($past(axi_aw_valid && !axi_aw_ready))
-          assert (axi_aw_valid && $stable({axi_aw_bits_address, axi_aw_bits_protection}));
+          assert (axi_aw_valid && $stable({axi_aw_bits_addr, axi_aw_bits_prot}));
         if ($past(axi_w_valid && !axi_w_ready))
-          assert (axi_w_valid && $stable({axi_w_bits_data, axi_w_bits_strobe}));
+          assert (axi_w_valid && $stable({axi_w_bits_data, axi_w_bits_strb}));
         if ($past(axi_ar_valid && !axi_ar_ready))
-          assert (axi_ar_valid && $stable({axi_ar_bits_address, axi_ar_bits_protection}));
+          assert (axi_ar_valid && $stable({axi_ar_bits_addr, axi_ar_bits_prot}));
         if ($past(instruction_response_valid && !instruction_response_ready))
           assert (instruction_response_valid && $stable({instruction_response_bits_data, instruction_response_bits_fault}));
         if ($past(data_response_valid && !data_response_ready))
@@ -105,18 +105,18 @@ module axi_formal #(parameter CONCURRENT = 1)(input clock);
       if (outstanding[1] && !dr) assert (!data_request_ready);
       if (axi_aw_valid) begin
         assert (outstanding[1] && write[1] && !rejected[1] && !aw_seen && !bus_done[1]);
-        assert (axi_aw_bits_address == {address[1][31:2], 2'b00});
-        assert (axi_aw_bits_protection == {2'b00, machine[1]});
+        assert (axi_aw_bits_addr == {address[1][31:2], 2'b00});
+        assert (axi_aw_bits_prot == {2'b00, machine[1]});
       end
       if (axi_w_valid) begin
         assert (outstanding[1] && write[1] && !rejected[1] && !w_seen && !bus_done[1]);
-        assert (axi_w_bits_data == data[1] && axi_w_bits_strobe == mask[1]);
+        assert (axi_w_bits_data == data[1] && axi_w_bits_strb == mask[1]);
       end
       if (axi_ar_valid) begin
         assert (outstanding[issuing_read] && !write[issuing_read] && !rejected[issuing_read] &&
                 !ar_seen[issuing_read] && !bus_done[issuing_read]);
-        assert (axi_ar_bits_address == {address[issuing_read][31:2], 2'b00});
-        assert (axi_ar_bits_protection == {!issuing_read, 1'b0, machine[issuing_read]});
+        assert (axi_ar_bits_addr == {address[issuing_read][31:2], 2'b00});
+        assert (axi_ar_bits_prot == {!issuing_read, 1'b0, machine[issuing_read]});
       end
       if (axi_b_ready) assert (outstanding[1] && write[1] && aw_seen && w_seen && !bus_done[1]);
       if (axi_r_ready) assert (read_count != 0 && outstanding[returning_read] &&
@@ -140,25 +140,25 @@ module axi_formal #(parameter CONCURRENT = 1)(input clock);
         read_head <= !read_head;
         bus_done[returning_read] <= 1;
         result[returning_read] <= axi_r_bits_data;
-        fault[returning_read] <= axi_r_bits_response != 0;
+        fault[returning_read] <= axi_r_bits_resp != 0;
       end
       if (ar && !rr) read_count <= read_count + 1;
       if (rr && !ar) read_count <= read_count - 1;
       if (br) begin
         bus_done[1] <= 1;
         result[1] <= 0;
-        fault[1] <= axi_b_bits_response != 0;
+        fault[1] <= axi_b_bits_resp != 0;
       end
       if (instruction_response_valid) begin
         assert (outstanding[0] && (bus_done[0] || ir_bus));
         assert (instruction_response_bits_data == (bus_done[0] ? result[0] : axi_r_bits_data));
-        assert (instruction_response_bits_fault == (bus_done[0] ? fault[0] : axi_r_bits_response != 0));
+        assert (instruction_response_bits_fault == (bus_done[0] ? fault[0] : axi_r_bits_resp != 0));
         if (!ir) held[0] <= 1;
       end
       if (data_response_valid) begin
         assert (outstanding[1] && (bus_done[1] || dr_bus || br));
         assert (data_response_bits_data == (bus_done[1] ? result[1] : br ? 32'd0 : axi_r_bits_data));
-        assert (data_response_bits_fault == (bus_done[1] ? fault[1] : br ? axi_b_bits_response != 0 : axi_r_bits_response != 0));
+        assert (data_response_bits_fault == (bus_done[1] ? fault[1] : br ? axi_b_bits_resp != 0 : axi_r_bits_resp != 0));
         if (!dr) held[1] <= 1;
       end
       if (outstanding[0] && rejected[0]) assert (instruction_response_valid);

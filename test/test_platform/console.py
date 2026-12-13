@@ -222,6 +222,7 @@ def digest(path):
 def build(output):
     output = Path(output)
     names = ["ditdah_e2/src/Parameters.scala", "ditdah_e2/src/Interfaces.scala", "ditdah_e2/src/Console.scala",
+             "ditdah_e2/src/protocols/StandardProtocols.scala",
              "test/test_platform/console.py", "test/test_platform/test_console.py", "flake.nix", "flake.lock"]
     names += [str(path.relative_to(ROOT)) for path in sorted((ROOT / "nix").glob("*.nix"))]
     contents = {name: (ROOT / name).read_bytes() for name in names}
@@ -232,9 +233,8 @@ def build(output):
     tools = {name: Path(shutil.which(name)).resolve() for name in
              ("elaborate-ditdah-e2", "firld", "firtool", "iverilog", "vvp")}
     tool_hashes = {name: digest(path) for name, path in tools.items()}
-    scratch = "/data/tmp" if os.access("/data/tmp", os.W_OK) else None
     commands = []
-    with tempfile.TemporaryDirectory(prefix="ditdah-e2-console-build-", dir=scratch) as directory:
+    with tempfile.TemporaryDirectory(prefix="ditdah-e2-console-build-") as directory:
         work = Path(directory)
         (work / "src").mkdir()
         for name, value in contents.items():

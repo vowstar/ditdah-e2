@@ -860,7 +860,8 @@ def build(output):
     output = Path(output)
     names = ["ditdah_e2/src/Parameters.scala", "ditdah_e2/src/Interfaces.scala", "ditdah_e2/src/DebugInterfaces.scala",
              "ditdah_e2/src/DebugTransportInterfaces.scala", "ditdah_e2/src/DebugModule.scala",
-             "ditdah_e2/src/DebugSystemBus.scala",
+             "ditdah_e2/src/DebugSystemBus.scala", "ditdah_e2/src/DitDahE2Formal.scala",
+             "ditdah_e2/src/protocols/StandardProtocols.scala",
              "test/test_debug/debug_module.py", "test/test_debug/test_debug_module.py", "flake.nix", "flake.lock"]
     names += [str(path.relative_to(ROOT)) for path in sorted((ROOT / "nix").glob("*.nix"))]
     contents = {name: (ROOT / name).read_bytes() for name in names}
@@ -870,7 +871,7 @@ def build(output):
         path.write_bytes(data)
     tools = {name: Path(shutil.which(name)).resolve() for name in ("elaborate-ditdah-e2", "firld", "firtool", "iverilog", "vvp")}
     commands = []
-    with tempfile.TemporaryDirectory(prefix="ditdah-e2-debug-build-", dir="/data/tmp") as directory:
+    with tempfile.TemporaryDirectory(prefix="ditdah-e2-debug-build-") as directory:
         work = Path(directory)
         (work / "src").mkdir()
         for name, data in contents.items():
