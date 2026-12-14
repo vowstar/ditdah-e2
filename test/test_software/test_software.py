@@ -3,7 +3,6 @@
 """Check that console observations require completed, valid bus stores."""
 
 import hashlib
-import os
 from pathlib import Path
 import sys
 import tempfile
@@ -77,8 +76,7 @@ class SoftwareChecks(unittest.TestCase):
         self.assertEqual(inputs[name], hashlib.sha256((ROOT / name).read_bytes()).hexdigest())
 
     def test_changed_source_is_not_preserved_as_verified(self):
-        scratch = "/data/tmp" if os.access("/data/tmp", os.W_OK) else None
-        with tempfile.TemporaryDirectory(prefix="ditdah-e2-software-inputs-", dir=scratch) as directory:
+        with tempfile.TemporaryDirectory(prefix="ditdah-e2-software-inputs-") as directory:
             root = Path(directory)
             (root / "source").mkdir()
             source = root / "source/input.txt"

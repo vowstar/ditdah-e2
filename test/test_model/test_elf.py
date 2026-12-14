@@ -2,7 +2,6 @@
 # SPDX-License-Identifier: MIT
 """Check ELF boundaries independently of the cross compiler."""
 
-import os
 from pathlib import Path
 import shutil
 import struct
@@ -48,8 +47,7 @@ def with_symbols(data):
 
 class ElfTests(unittest.TestCase):
     def setUp(self):
-        scratch = "/data/tmp" if os.access("/data/tmp", os.W_OK) else None
-        self.directory = tempfile.TemporaryDirectory(prefix="ditdah-e2-elf-", dir=scratch)
+        self.directory = tempfile.TemporaryDirectory(prefix="ditdah-e2-elf-")
         self.addCleanup(self.directory.cleanup)
         self.path = Path(self.directory.name) / "program.elf"
 
@@ -245,8 +243,7 @@ class ElfTests(unittest.TestCase):
                      "RISC-V compiler and objdump are required")
 class SoftwareBuildTests(unittest.TestCase):
     def setUp(self):
-        scratch = "/data/tmp" if os.access("/data/tmp", os.W_OK) else None
-        self.directory = tempfile.TemporaryDirectory(prefix="ditdah-e2-software-test-", dir=scratch)
+        self.directory = tempfile.TemporaryDirectory(prefix="ditdah-e2-software-test-")
         self.addCleanup(self.directory.cleanup)
         self.path = Path(self.directory.name)
 

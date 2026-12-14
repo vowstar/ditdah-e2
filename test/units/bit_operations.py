@@ -342,8 +342,7 @@ def main():
     rows = vectors()
     text = vector_text(rows)
     results = []
-    scratch = "/data/tmp" if os.access("/data/tmp", os.W_OK) else None
-    with tempfile.TemporaryDirectory(prefix="ditdah-e2-bit-", dir=scratch) as directory:
+    with tempfile.TemporaryDirectory(prefix="ditdah-e2-bit-") as directory:
         base = Path(directory)
         for name, data in contents.items():
             target = base / "inputs" / name

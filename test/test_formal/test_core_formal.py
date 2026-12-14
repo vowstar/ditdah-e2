@@ -3,7 +3,6 @@
 """Check frozen formal inputs and reject stale mutation targets."""
 
 import json
-import os
 from pathlib import Path
 import tempfile
 import unittest
@@ -16,8 +15,7 @@ from formal.core.interrupt_formal import mutate_drain, mutate_fault_priority, mu
 
 class FrozenDesignTests(unittest.TestCase):
     def setUp(self):
-        scratch = "/data/tmp" if os.access("/data/tmp", os.W_OK) else None
-        self.directory = tempfile.TemporaryDirectory(prefix="ditdah-e2-formal-test-", dir=scratch)
+        self.directory = tempfile.TemporaryDirectory(prefix="ditdah-e2-formal-test-")
         self.addCleanup(self.directory.cleanup)
         self.work = Path(self.directory.name)
         self.root = self.work / "source"

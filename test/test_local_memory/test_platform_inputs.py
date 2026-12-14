@@ -52,8 +52,7 @@ class BootInputTests(unittest.TestCase):
     def test_four_byte_aligned_bank_has_abi_aligned_stack(self):
         regions = json.loads((ROOT / "platform-local.json").read_text())
         regions["dtcm"]["base"] += 4
-        scratch = "/data/tmp" if Path("/data/tmp").is_dir() else None
-        with tempfile.TemporaryDirectory(prefix="ditdah-e2-stack-", dir=scratch) as directory:
+        with tempfile.TemporaryDirectory(prefix="ditdah-e2-stack-") as directory:
             work = Path(directory)
             (work / "memory.ld").write_text(platform_map.artifacts(regions)["memory.ld"])
             shutil.copyfile(ROOT / "software/local-memory.ld", work / "payload.ld")

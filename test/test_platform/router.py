@@ -7,7 +7,6 @@ from collections import Counter
 import gzip
 import hashlib
 import json
-import os
 from pathlib import Path
 import random
 import re
@@ -390,8 +389,7 @@ def main():
               "compiler": subprocess.check_output(["c++", "--version"], text=True).splitlines()[0],
               "runs": [], "negativeControls": [], "exitStatus": None}
     (output / "summary.json").write_text(json.dumps(report, indent=2) + "\n")
-    scratch = "/data/tmp" if os.access("/data/tmp", os.W_OK) else None
-    with tempfile.TemporaryDirectory(prefix="ditdah-e2-router-", dir=scratch) as directory:
+    with tempfile.TemporaryDirectory(prefix="ditdah-e2-router-") as directory:
         work = Path(directory)
         rtl = (archive / "platform/rtl" / f"{TOP}.sv").read_text()
         for variant in ("positive", "direction", "duplicate", "endpoint"):

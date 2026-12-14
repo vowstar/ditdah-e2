@@ -3,7 +3,6 @@
 """Check measurement definitions and independent performance trace rejection."""
 
 import json
-import os
 from pathlib import Path
 import tempfile
 import unittest
@@ -13,8 +12,7 @@ from test.common.model import Model
 
 
 def temporary():
-    return tempfile.TemporaryDirectory(prefix="ditdah-e2-fetch-performance-test-",
-                                       dir="/data/tmp" if os.access("/data/tmp", os.W_OK) else None)
+    return tempfile.TemporaryDirectory(prefix="ditdah-e2-fetch-performance-test-")
 
 
 def trace(name="straight", transport="native"):

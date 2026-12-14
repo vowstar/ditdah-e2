@@ -5,7 +5,6 @@
 import argparse
 import hashlib
 import json
-import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -190,8 +189,7 @@ def main():
                "rtlHashes": manifest["rtlHashes"], "manifestSha256": digest(inputs / "rtl/manifest.json"),
                "checkerHashes": {name: digest(inputs / name) for name in harness_files}, "tools": tools,
                "results": [], "compileExitStatus": None, "fullSignoff": False}
-    scratch = "/data/tmp" if os.access("/data/tmp", os.W_OK) else None
-    with tempfile.TemporaryDirectory(prefix="ditdah-e2-retirement-edges-", dir=scratch) as directory:
+    with tempfile.TemporaryDirectory(prefix="ditdah-e2-retirement-edges-") as directory:
         work = Path(directory)
         normalize = lambda text: text.replace(str(work), "$WORK").replace(str(args.output.resolve()), "$OUTPUT")
         command = ["verilator", "--cc", "--exe", "--build", "-j", "1", "--top-module", "DitDahE2",

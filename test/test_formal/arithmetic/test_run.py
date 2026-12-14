@@ -23,7 +23,6 @@ class ArithmeticRunTests(unittest.TestCase):
     def workspace(self):
         return tempfile.TemporaryDirectory(
             prefix="ditdah-e2-arithmetic-run-",
-            dir="/data/tmp" if os.access("/data/tmp", os.W_OK) else None,
         )
 
     def prepare_evidence(self, root):

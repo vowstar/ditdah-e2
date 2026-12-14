@@ -72,7 +72,7 @@ endmodule
 
 class SramTests(unittest.TestCase):
     def run_storage(self, source, testbench):
-        with tempfile.TemporaryDirectory(prefix="ditdah-e2-sram-unit-", dir="/data/tmp") as temporary:
+        with tempfile.TemporaryDirectory(prefix="ditdah-e2-sram-unit-") as temporary:
             folder = Path(temporary)
             (folder / "Sram.sv").write_text(source)
             (folder / "AtomicSram.sv").write_bytes((ROOT / "ditdah_e2/src/AtomicSram.sv").read_bytes())

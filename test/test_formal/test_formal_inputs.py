@@ -3,7 +3,6 @@
 """Reject changes to the inputs used by a formal run."""
 
 from pathlib import Path
-import os
 import tempfile
 import unittest
 
@@ -15,8 +14,7 @@ from formal.core.core_formal import check_inputs, write_snapshot
 
 class FormalInputTests(unittest.TestCase):
     def test_changed_and_removed_inputs_are_rejected(self):
-        scratch = "/data/tmp" if os.access("/data/tmp", os.W_OK) else None
-        with tempfile.TemporaryDirectory(prefix="ditdah-e2-inputs-", dir=scratch) as directory:
+        with tempfile.TemporaryDirectory(prefix="ditdah-e2-inputs-") as directory:
             frozen = write_snapshot(Path(directory), {"input.sv": b"module dut(input clock); endmodule\n"})
             source = Path(directory) / "inputs/input.sv"
             check_inputs(frozen)

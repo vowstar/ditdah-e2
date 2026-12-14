@@ -296,7 +296,7 @@ int main() {
     std::cout << out.str();
 }
 '''.replace("OBSERVER", observer)
-        with tempfile.TemporaryDirectory(prefix="ditdah-e2-tap-", dir="/data/tmp") as directory:
+        with tempfile.TemporaryDirectory(prefix="ditdah-e2-tap-") as directory:
             work = Path(directory)
             (work / "tap.cpp").write_text(program)
             subprocess.run([shutil.which("g++") or "g++", "-std=c++17", "-Wall", "-Wextra", "-Werror",

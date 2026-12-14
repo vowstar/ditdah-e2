@@ -136,7 +136,7 @@ def main():
         executable = Path(shutil.which(name))
         tools[name] = {"hash": digest(executable), "version": subprocess.check_output([name, option], text=True).splitlines()[0]}
     results, controls, rtl_controls = [], [], []
-    with tempfile.TemporaryDirectory(prefix="ditdah-e2-protected-", dir="/data/tmp") as directory:
+    with tempfile.TemporaryDirectory(prefix="ditdah-e2-protected-") as directory:
         work = Path(directory)
         command = ["verilator", "--cc", "--exe", "--build", "-j", "2", "--top-module", "DitDahE2",
                    "--Mdir", str(work / "obj"), "-CFLAGS", "-std=c++17",

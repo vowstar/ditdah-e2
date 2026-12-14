@@ -172,8 +172,7 @@ def run(args):
     args.output.mkdir(parents=True, exist_ok=True)
     archive_candidate(args.output, candidate, candidate_hashes)
     tool_configuration = check_tool_configuration(args.output / 'tool-configuration')
-    scratch = '/data/tmp' if os.access('/data/tmp', os.W_OK) else None
-    with tempfile.TemporaryDirectory(prefix='ditdah-e2-isa-', dir=scratch) as directory:
+    with tempfile.TemporaryDirectory(prefix='ditdah-e2-isa-') as directory:
         work = Path(directory)
         specification = isa_specification(enable_m, enable_c, **bit_flags)
         if args.suite in MACHINE_SUITES:

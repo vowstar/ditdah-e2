@@ -6,7 +6,6 @@ import argparse
 import hashlib
 import importlib
 import json
-import os
 from pathlib import Path
 import re
 import shutil
@@ -112,8 +111,7 @@ def main():
               "compiler": subprocess.check_output(["c++", "--version"], text=True).splitlines()[0],
               "runs": [], "negativeControl": None, "exitStatus": None}
     (output / "summary.json").write_text(json.dumps(report, indent=2) + "\n")
-    scratch = "/data/tmp" if os.access("/data/tmp", os.W_OK) else None
-    with tempfile.TemporaryDirectory(prefix="ditdah-e2-throughput-", dir=scratch) as directory:
+    with tempfile.TemporaryDirectory(prefix="ditdah-e2-throughput-") as directory:
         work = Path(directory)
         for variant in ("positive", "bubble"):
             case_output = output / variant

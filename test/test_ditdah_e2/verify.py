@@ -563,9 +563,8 @@ def main():
                                        enable_zbs=manifest["parameters"].get("enableZbs", False))
                 if not args.case or case.name in args.case]
     assert selected and set(args.case) <= {case.name for case in selected}, "Unknown case"
-    scratch = "/data/tmp" if os.access("/data/tmp", os.W_OK) else None
     results, controls, rtl_controls = [], 0, []
-    with tempfile.TemporaryDirectory(prefix="ditdah-e2-sim-", dir=scratch) as directory:
+    with tempfile.TemporaryDirectory(prefix="ditdah-e2-sim-") as directory:
         work = Path(directory)
         command = ["verilator", "--cc", "--exe", "--build", "-j", "2", "--top-module", "DitDahE2",
                    "--Mdir", str(work / "obj"), "-CFLAGS", "-std=c++17",

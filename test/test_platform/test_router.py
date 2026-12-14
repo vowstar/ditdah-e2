@@ -2,7 +2,6 @@
 # SPDX-License-Identifier: MIT
 """Check router classification, ownership checks, and mutation matching."""
 
-import os
 import tempfile
 from pathlib import Path
 import unittest
@@ -174,7 +173,7 @@ class RouterTests(unittest.TestCase):
             list(parse_trace([" ".join(FIELDS), "0 1"]))
 
     def test_changed_frozen_input(self):
-        with tempfile.TemporaryDirectory(prefix="ditdah-e2-router-test-", dir="/data/tmp" if os.access("/data/tmp", os.W_OK) else None) as directory:
+        with tempfile.TemporaryDirectory(prefix="ditdah-e2-router-test-") as directory:
             base = Path(directory)
             path = base / "input.txt"
             path.write_text("original")

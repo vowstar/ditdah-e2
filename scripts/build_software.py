@@ -71,13 +71,12 @@ def build(output, compiler="riscv32-none-elf-gcc", objdump="riscv32-none-elf-obj
     inputs = sources()
     cc, cc_info = tool(compiler)
     disassembler, disassembler_info = tool(objdump)
-    scratch = "/data/tmp" if os.access("/data/tmp", os.W_OK) else None
     isa = "rv32i" + ("m" if enable_m else "") + ("c" if enable_c else "")
     flags = ["-Os", "-std=c11", f"-march={isa}", "-mabi=ilp32", "-mno-relax", "-msmall-data-limit=0",
              "-ffreestanding", "-fno-builtin", "-fno-pic", "-fno-pie", "-fno-ident",
              "-nostdlib", "-nostartfiles", "-static", "-Wl,--build-id=none", "-Wl,--no-relax",
              f"-Wl,--defsym=__reset_vector={reset_vector}", "-T", "link.ld", "start.S", "main.c", "multiply.c", "-o", "program.elf"]
-    with tempfile.TemporaryDirectory(prefix="ditdah-e2-software-", dir=scratch) as directory:
+    with tempfile.TemporaryDirectory(prefix="ditdah-e2-software-") as directory:
         work = Path(directory)
         for name in ("start.S", "main.c", "multiply.c", "link.ld"):
             shutil.copyfile(ROOT / "software" / name, work / name)

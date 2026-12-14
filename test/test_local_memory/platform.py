@@ -143,8 +143,7 @@ def main():
     image.symbols["software_done"] = payload.symbols["software_done"]
     if not image.memory or any(not rom["base"] <= at < rom["base"] + rom["size"] for at in image.memory):
         raise AssertionError("Boot image must initialize ROM only")
-    scratch = "/data/tmp" if os.access("/data/tmp", os.W_OK) else None
-    with tempfile.TemporaryDirectory(prefix="ditdah-e2-local-platform-", dir=scratch) as directory:
+    with tempfile.TemporaryDirectory(prefix="ditdah-e2-local-platform-") as directory:
         work = Path(directory)
 
         def diagnostic(value):

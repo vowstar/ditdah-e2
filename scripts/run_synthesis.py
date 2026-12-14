@@ -50,8 +50,7 @@ class TransportFailure(RuntimeError):
 
 
 def transport_record(stdout="", stderr="", exception=""):
-    scratch = "/data/tmp" if os.access("/data/tmp", os.W_OK) else "/tmp"
-    directory = Path(tempfile.mkdtemp(prefix="ditdah-e2-transport-", dir=scratch))
+    directory = Path(tempfile.mkdtemp(prefix="ditdah-e2-transport-"))
     for name, value in (("stdout.txt", stdout), ("stderr.txt", stderr), ("exception.txt", exception)):
         if isinstance(value, bytes):
             value = value.decode(errors="replace")

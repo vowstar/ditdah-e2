@@ -100,8 +100,7 @@ def build(payload, platform, output, compiler="riscv32-none-elf-gcc", objdump="r
     image, banks = bank_images(payload, regions)
     cc, cc_info = tool(compiler)
     disassembler, disassembler_info = tool(objdump)
-    scratch = "/data/tmp" if os.access("/data/tmp", os.W_OK) else None
-    with tempfile.TemporaryDirectory(prefix="ditdah-e2-local-software-", dir=scratch) as directory:
+    with tempfile.TemporaryDirectory(prefix="ditdah-e2-local-software-") as directory:
         work = Path(directory)
         shutil.copyfile(ROOT / "software/local-start.S", work / "local-start.S")
         for name, contents in banks.items():

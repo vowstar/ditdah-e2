@@ -6,7 +6,6 @@ import argparse
 import hashlib
 import json
 from pathlib import Path
-import re
 import shutil
 import subprocess
 import sys
@@ -56,7 +55,7 @@ def main():
     frozen = write_snapshot(args.output, contents)
     tools, tool_hashes = freeze_tools()
     outcomes = []
-    with tempfile.TemporaryDirectory(prefix="ditdah-e2-protection-formal-", dir="/data/tmp") as directory:
+    with tempfile.TemporaryDirectory(prefix="ditdah-e2-protection-formal-") as directory:
         work = Path(directory)
         for name, mode in (("safety", "prove"), ("cover", "cover"),
                            ("permission", "bmc"), ("denial-fault", "bmc"), ("denial-leak", "bmc")):

@@ -4,7 +4,6 @@
 
 import hashlib
 import json
-import os
 from pathlib import Path
 import tempfile
 from types import SimpleNamespace
@@ -34,8 +33,7 @@ endmodule
 
 class CompressedFetchInputTests(unittest.TestCase):
     def setUp(self):
-        scratch = "/data/tmp" if os.access("/data/tmp", os.W_OK) else None
-        self.directory = tempfile.TemporaryDirectory(prefix="ditdah-e2-compressed-formal-test-", dir=scratch)
+        self.directory = tempfile.TemporaryDirectory(prefix="ditdah-e2-compressed-formal-test-")
         self.addCleanup(self.directory.cleanup)
         self.root = Path(self.directory.name)
         self.source = self.root / "source"

@@ -6,7 +6,6 @@ import argparse
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import hashlib
 import json
-import os
 from pathlib import Path
 import re
 import shutil
@@ -195,8 +194,7 @@ def main():
     compressed = bindings["parameters"].get("enableC", False)
     cases = verification_cases(compressed, args.prove_depth, args.case)
     outcomes = []
-    scratch = "/data/tmp" if os.access("/data/tmp", os.W_OK) else None
-    with tempfile.TemporaryDirectory(prefix="ditdah-e2-compressed-fetch-formal-", dir=scratch) as directory:
+    with tempfile.TemporaryDirectory(prefix="ditdah-e2-compressed-fetch-formal-") as directory:
         work = Path(directory)
         frozen = write_snapshot(work, contents)
         check_inputs(tool_inputs)

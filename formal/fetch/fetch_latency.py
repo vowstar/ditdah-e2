@@ -5,7 +5,6 @@
 import argparse
 import hashlib
 import json
-import os
 from pathlib import Path
 import re
 import shutil
@@ -56,8 +55,7 @@ def main():
     archived = write_snapshot(args.output, contents)
     compressed = bindings["parameters"].get("enableC", False)
     outcomes = []
-    scratch = "/data/tmp" if os.access("/data/tmp", os.W_OK) else None
-    with tempfile.TemporaryDirectory(prefix="ditdah-e2-fetch-latency-", dir=scratch) as directory:
+    with tempfile.TemporaryDirectory(prefix="ditdah-e2-fetch-latency-") as directory:
         work = Path(directory)
         for name, mode in (("bound", "bmc"), ("cover", "cover"), ("negative", "bmc")):
             case = work / name
