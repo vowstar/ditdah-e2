@@ -40,6 +40,9 @@ class CsrIO(p: Parameters) extends HWBundle(p):
   val illegal = Aligned(Bool())
   val trapTarget = Aligned(UInt(32))
   val returnPc = Aligned(UInt(32))
+  val tailChainTarget = Aligned(UInt(32))
+  val tailChainEnabled = Aligned(Bool())
+  val mppUser = Aligned(Bool())
   val interruptPending = Aligned(UInt(12))
   val interruptsEnabled = Aligned(Bool())
   val userMode = Aligned(Bool())
@@ -47,8 +50,14 @@ class CsrIO(p: Parameters) extends HWBundle(p):
   val wfiIllegal = Aligned(Bool())
   val protectionSelected = Aligned(Bool())
   val instructionProtection = Aligned(new PmpAccess)
+  val instructionLineAllowed = Option.when(p.protectedMode && p.iCacheBytes > 0)(Aligned(Bool()))
   val dataProtection = Aligned(new PmpAccess)
   val trigger = Option.when(p.triggerCount == 2)(Aligned(new TriggerCorePort))
+  val fpFlagsCommit = Option.when(p.enableFpu)(Flipped(Bool()))
+  val fpFlagsValue = Option.when(p.enableFpu)(Flipped(UInt(5)))
+  val fpStateDirty = Option.when(p.enableFpu)(Flipped(Bool()))
+  val fpFrm = Option.when(p.enableFpu)(Aligned(UInt(3)))
+  val fpEnabled = Option.when(p.enableFpu)(Aligned(Bool()))
 
 @generator
 object Csr extends Generator[Parameters, UnitLayers, CsrIO, UnitProbe]:
@@ -107,6 +116,7 @@ object Csr extends Generator[Parameters, UnitLayers, CsrIO, UnitProbe]:
       pmp.io.commitWrite := protectionWrite
       pmp.io.writeData := protectionWriteData
       io.instructionProtection :<>= pmp.io.instruction
+      if p.iCacheBytes > 0 then io.instructionLineAllowed.get := pmp.io.instructionLineAllowed.get
       io.dataProtection :<>= pmp.io.data
       io.protectionSelected := pmp.io.implemented
       protectionRead := pmp.io.readData
@@ -128,6 +138,18 @@ object Csr extends Generator[Parameters, UnitLayers, CsrIO, UnitProbe]:
     val mepc = RegInit(0.U(32))
     val mcause = RegInit(0.U(32))
     val mtval = RegInit(0.U(32))
+    val fpFs = Option.when(p.enableFpu)(RegInit(0.U(2)))
+    val fpFlags = Option.when(p.enableFpu)(RegInit(0.U(5)))
+    val fpFrmReg = Option.when(p.enableFpu)(RegInit(0.U(3)))
+    val fpFsNext = Option.when(p.enableFpu)(Wire(UInt(2)))
+    val fpFlagsNext = Option.when(p.enableFpu)(Wire(UInt(5)))
+    val fpFrmNext = Option.when(p.enableFpu)(Wire(UInt(3)))
+    if p.enableFpu then
+      fpFsNext.get := fpFs.get
+      fpFlagsNext.get := fpFlags.get
+      fpFrmNext.get := fpFrmReg.get
+      io.fpFrm.get := fpFrmReg.get
+      io.fpEnabled.get := fpFs.get =/= 0.U(2)
     val mieNext = Wire(Bool())
     mieNext := mie
     val mpieNext = Wire(Bool())
@@ -156,7 +178,14 @@ object Csr extends Generator[Parameters, UnitLayers, CsrIO, UnitProbe]:
     mcauseNext := mcause
     val mtvalNext = Wire(UInt(32))
     mtvalNext := mtval
-    val status = if p.protectedMode then
+    val status = if p.enableFpu then
+      val sdBit = (fpFs.get === 3.U(2)).asBits
+      if p.protectedMode then
+        (sdBit ## 0.B(9) ## tw.asBits ## 0.B(3) ## mprv.asBits ## 0.B(2) ## fpFs.get.asBits ##
+          mppUser.?(0.B(2), 3.B(2)) ## 0.B(3) ## mpie.asBits ## 0.B(3) ## mie.asBits ## 0.B(3)).asUInt
+      else
+        (sdBit ## 0.B(16) ## fpFs.get.asBits ## 3.B(2) ## 0.B(3) ## mpie.asBits ## 0.B(3) ## mie.asBits ## 0.B(3)).asUInt
+    else if p.protectedMode then
       (0.B(10) ## tw.asBits ## 0.B(3) ## mprv.asBits ## 0.B(4) ##
         mppUser.?(0.B(2), 3.B(2)) ## 0.B(3) ## mpie.asBits ## 0.B(3) ## mie.asBits ## 0.B(3)).asUInt
     else (0.B(19) ## 3.B(2) ## 0.B(3) ## mpie.asBits ## 0.B(3) ## mie.asBits ## 0.B(3)).asUInt
@@ -184,9 +213,13 @@ object Csr extends Generator[Parameters, UnitLayers, CsrIO, UnitProbe]:
     val selCValid = isCxx & (addrLo.bits(6, 2) === 0.B(5)) & (addrLo.bits(1, 0) =/= 3.B(2))
     val selFValid = isFxx & (addrLo.bits(7, 3) === 2.B(5)) &
       (addrLo.bits(2, 0).asUInt >= 1.U(3)) & (addrLo.bits(2, 0).asUInt <= 5.U(3))
+    val selFflags = if p.enableFpu then io.address === 0x001.U(12) else false.B
+    val selFrm = if p.enableFpu then io.address === 0x002.U(12) else false.B
+    val selFcsr = if p.enableFpu then io.address === 0x003.U(12) else false.B
+    val fpCsrSelected = selFflags | selFrm | selFcsr
     val implemented = sel300 | sel301 | sel304 | sel305 | sel310 | sel320 |
       sel340 | sel341 | sel342 | sel343 | sel344 | selMenv | sel323_33f |
-      selBValid | selCValid | selFValid | io.protectionSelected | counterAccess | triggerSelected
+      selBValid | selCValid | selFValid | io.protectionSelected | counterAccess | triggerSelected | fpCsrSelected
     val selCycleLo = (isBxx | isCxx) & (addrLo === 0x00.B(8))
     val selCycleHi = (isBxx | isCxx) & (addrLo === 0x80.B(8))
     val selInstretLo = (isBxx | isCxx) & (addrLo === 0x02.B(8))
@@ -205,9 +238,11 @@ object Csr extends Generator[Parameters, UnitLayers, CsrIO, UnitProbe]:
         when((io.address === (0xc00 + index).U(12)) | (io.address === (0xc80 + index).U(12))) {
           userCounterDenied := !counterEnable.asBits.bit(index)
         }
-    io.illegal := !implemented | (io.writeRequested & readOnly) |
+    val fpCsrDisabled = if p.enableFpu then fpCsrSelected & !io.fpEnabled.get & !io.debugAccess else false.B
+    io.illegal := !implemented | fpCsrDisabled | (io.writeRequested & readOnly) |
       (io.userMode & !io.debugAccess & ((io.address.asBits.bits(9, 8) =/= 0.B(2)) | userCounterDenied))
     val misa = 0x40000100L | (if p.enableA then 1L else 0L) | (if p.enableM then 0x1000L else 0L) | (if p.enableC then 4L else 0L) |
+      (if p.enableFpu then 0x20L else 0L) |
       (if p.enableZba && p.enableZbb && p.enableZbs then 2L else 0L) |
       (if p.protectedMode then 0x100000L else 0L)
     io.misa := misa.U(32)
@@ -231,12 +266,24 @@ object Csr extends Generator[Parameters, UnitLayers, CsrIO, UnitProbe]:
       gatedCsr(selInstretLo, counters.io.instretCount.asBits.bits(31, 0).asUInt),
       gatedCsr(selInstretHi, counters.io.instretCount.asBits.bits(63, 32).asUInt),
       gatedCsr(selTimeLo, io.timeValue.asBits.bits(31, 0).asUInt),
-      gatedCsr(selTimeHi, io.timeValue.asBits.bits(63, 32).asUInt)
+      gatedCsr(selTimeHi, io.timeValue.asBits.bits(63, 32).asUInt),
+      gatedCsr(selFflags, if p.enableFpu then (0.B(27) ## fpFlags.get.asBits).asUInt else 0.U(32)),
+      gatedCsr(selFrm, if p.enableFpu then (0.B(29) ## fpFrmReg.get.asBits).asUInt else 0.U(32)),
+      gatedCsr(selFcsr, if p.enableFpu then (0.B(24) ## fpFrmReg.get.asBits ## fpFlags.get.asBits).asUInt else 0.U(32))
     ).reduce(_ | _).asUInt
     val vectorBase = (mtvec.asBits.bits(31, 2) ## 0.B(2)).asUInt
-    val vectorOffset = (0.B(26) ## io.cause.asBits.bits(3, 0) ## 0.B(2)).asUInt
-    io.trapTarget := (mtvec.asBits.bit(0) & io.cause.asBits.bit(31)).?(
-      (vectorBase + vectorOffset).asBits.bits(31, 0).asUInt, vectorBase)
+    // Pre-compute constant-offset vectored IRQ targets from registered mtvec to keep IRQ inputs off the adder.
+    val vecSw = (vectorBase + 12.U(32)).asBits.bits(31, 0).asUInt
+    val vecTimer = (vectorBase + 28.U(32)).asBits.bits(31, 0).asUInt
+    val vecExt = (vectorBase + 44.U(32)).asBits.bits(31, 0).asUInt
+    val vecSelected = io.cause.asBits.bit(3).?(vecExt, io.cause.asBits.bit(2).?(vecTimer, vecSw))
+    io.trapTarget := (mtvec.asBits.bit(0) & io.cause.asBits.bit(31)).?(vecSelected, vectorBase)
+    val pendExt = io.interruptPending.asBits.bit(11)
+    val pendSw = io.interruptPending.asBits.bit(3)
+    val tailVec = pendExt.?(vecExt, pendSw.?(vecSw, vecTimer))
+    io.tailChainTarget := mtvec.asBits.bit(0).?(tailVec, vectorBase)
+    io.tailChainEnabled := mpie | (if p.protectedMode then mppUser else false.B)
+    io.mppUser := (if p.protectedMode then mppUser else false.B)
     io.returnPc := mepc
 
     val writeData = Wire(UInt(32))
@@ -253,11 +300,27 @@ object Csr extends Generator[Parameters, UnitLayers, CsrIO, UnitProbe]:
       when(sel300) {
         mieNext := writeData.asBits.bit(3)
         mpieNext := writeData.asBits.bit(7)
+        if p.enableFpu then
+          fpFsNext.get := writeData.asBits.bits(14, 13).asUInt
         if p.protectedMode then
           mppUserNext := writeData.asBits.bits(12, 11) === 0.B(2)
           mprvNext := writeData.asBits.bit(17)
           twNext := writeData.asBits.bit(21)
       }
+      if p.enableFpu then
+        when(selFflags) {
+          fpFlagsNext.get := writeData.asBits.bits(4, 0).asUInt
+          fpFsNext.get := 3.U(2)
+        }
+        when(selFrm) {
+          fpFrmNext.get := writeData.asBits.bits(2, 0).asUInt
+          fpFsNext.get := 3.U(2)
+        }
+        when(selFcsr) {
+          fpFlagsNext.get := writeData.asBits.bits(4, 0).asUInt
+          fpFrmNext.get := writeData.asBits.bits(7, 5).asUInt
+          fpFsNext.get := 3.U(2)
+        }
       when(counterAccess) { counterEnableNext := writeData.asBits.bits(2, 0).asUInt }
       when(sel304) { interruptEnablesNext := (writeData.asBits.bits(11, 0) & 0x888.B(12)).asUInt }
       when(sel305) {
@@ -309,7 +372,25 @@ object Csr extends Generator[Parameters, UnitLayers, CsrIO, UnitProbe]:
     mtval := mtvalNext
 
 
-    val nextStatus = if p.protectedMode then
+    if p.enableFpu then
+      when(io.fpFlagsCommit.get) {
+        fpFlagsNext.get := (fpFlags.get.asBits | io.fpFlagsValue.get.asBits).asUInt
+      }
+      when(io.fpStateDirty.get) {
+        fpFsNext.get := 3.U(2)
+      }
+      fpFs.get := fpFsNext.get
+      fpFlags.get := fpFlagsNext.get
+      fpFrmReg.get := fpFrmNext.get
+
+    val nextStatus = if p.enableFpu then
+      val sdNextBit = (fpFsNext.get === 3.U(2)).asBits
+      if p.protectedMode then
+        (sdNextBit ## 0.B(9) ## twNext.asBits ## 0.B(3) ## mprvNext.asBits ## 0.B(2) ## fpFsNext.get.asBits ##
+          mppUserNext.?(0.B(2), 3.B(2)) ## 0.B(3) ## mpieNext.asBits ## 0.B(3) ## mieNext.asBits ## 0.B(3)).asUInt
+      else
+        (sdNextBit ## 0.B(16) ## fpFsNext.get.asBits ## 3.B(2) ## 0.B(3) ## mpieNext.asBits ## 0.B(3) ## mieNext.asBits ## 0.B(3)).asUInt
+    else if p.protectedMode then
       (0.B(10) ## twNext.asBits ## 0.B(3) ## mprvNext.asBits ## 0.B(4) ##
         mppUserNext.?(0.B(2), 3.B(2)) ## 0.B(3) ## mpieNext.asBits ## 0.B(3) ## mieNext.asBits ## 0.B(3)).asUInt
     else (0.B(19) ## 3.B(2) ## 0.B(3) ## mpieNext.asBits ## 0.B(3) ## mieNext.asBits ## 0.B(3)).asUInt
@@ -334,7 +415,7 @@ object Csr extends Generator[Parameters, UnitLayers, CsrIO, UnitProbe]:
     io.writeMask := 0.U(32)
     io.writtenData := io.readData
     val epcMask = (if p.enableC then 0xfffffffeL else 0xfffffffcL).U(32)
-    val statusMask = (if p.protectedMode then 0x221888L else 0x88L).U(32)
+    val statusMask = ((if p.protectedMode then 0x221888L else 0x88L) | (if p.enableFpu then 0x80006000L else 0L)).U(32)
     when(write) {
       when(triggerSelected) {
         io.writeMask := triggerWriteMask
@@ -366,11 +447,29 @@ object Csr extends Generator[Parameters, UnitLayers, CsrIO, UnitProbe]:
         io.valueTrace.writeMask := 0xffffffffL.U(32)
       }
       when(io.protectionSelected) { io.writeMask := protectionMask; io.writtenData := protectionAfter }
+      if p.enableFpu then
+        when(selFflags) {
+          io.writeMask := 0x1f.U(32)
+          io.writtenData := (0.B(27) ## fpFlagsNext.get.asBits).asUInt
+          io.statusTrace.writeMask := 0x80006000L.U(32)
+        }
+        when(selFrm) {
+          io.writeMask := 0x7.U(32)
+          io.writtenData := (0.B(29) ## fpFrmNext.get.asBits).asUInt
+          io.statusTrace.writeMask := 0x80006000L.U(32)
+        }
+        when(selFcsr) {
+          io.writeMask := 0xff.U(32)
+          io.writtenData := (0.B(24) ## fpFrmNext.get.asBits ## fpFlagsNext.get.asBits).asUInt
+          io.statusTrace.writeMask := 0x80006000L.U(32)
+        }
       when(counters.io.writeCycle | counters.io.writeInstret) {
         io.writeMask := 0xffffffffL.U(32)
         io.writtenData := writeData
       }
     }
+    if p.enableFpu then
+      when(io.fpStateDirty.get) { io.statusTrace.writeMask := 0x80006000L.U(32) }
     val counterMask = counters.io.high.?(BigInt("ffffffff00000000", 16).U(64), 0xffffffffL.U(64))
     when(counters.io.writeCycle) {
       io.cycleTrace.writeMask := counterMask

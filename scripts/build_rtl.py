@@ -21,6 +21,12 @@ INSTRUCTIONS = ["lui", "auipc", "jal", "jalr", "beq", "bne", "blt", "bge", "bltu
 A_INSTRUCTIONS = ["lr.w", "sc.w", "amoswap.w", "amoadd.w", "amoxor.w", "amoand.w", "amoor.w",
                   "amomin", "amomax.w", "amominu", "amomaxu.w"]
 M_INSTRUCTIONS = ["mul", "mulh", "mulhsu", "mulhu", "div", "divu", "rem", "remu"]
+F_INSTRUCTIONS = ["flw", "fsw", "fmadd.s", "fmsub.s", "fnmsub.s", "fnmadd.s",
+                  "fadd.s", "fsub.s", "fmul.s", "fdiv.s", "fsqrt.s",
+                  "fsgnj.s", "fsgnjn.s", "fsgnjx.s", "fmin.s", "fmax.s",
+                  "fcvt.w.s", "fcvt.wu.s", "fmv.x.w", "feq.s", "flt.s", "fle.s",
+                  "fclass.s", "fcvt.s.w", "fcvt.s.wu", "fmv.w.x"]
+FC_INSTRUCTIONS = ["c.flw", "c.fsw", "c.flwsp", "c.fswsp"]
 C_INSTRUCTIONS = ["c.addi4spn", "c.lw", "c.sw", "c.addi", "c.jal", "c.li", "c.lui", "c.addi16sp",
                   "c.srli", "c.srai", "c.andi", "c.sub", "c.xor", "c.or", "c.and", "c.j", "c.beqz",
                   "c.bnez", "c.slli", "c.lwsp", "c.jr", "c.mv", "c.ebreak", "c.jalr", "c.add", "c.swsp", "c.nop"]
@@ -40,7 +46,8 @@ def configuration(value):
     fields = {"resetVector", "enableM", "enableC", "protectedMode", "enableDebug", "enableA",
               "enableZba", "enableZbb", "enableZbs", "enableJtag", "jtagIdcode", "triggerCount",
               "enableSba", "multiplyBitsPerCycle", "axiConcurrent", "branchPrediction",
-              "enableFormalLayers"}
+              "enableFormalLayers", "enableTcm", "itcmBase", "itcmSize", "dtcmBase", "dtcmSize",
+              "enableFpu", "iCacheBytes"}
     if not isinstance(value, dict) or value.keys() - fields:
         raise ValueError("Unknown core configuration field")
     enable_c = value.get("enableC", True)
@@ -96,6 +103,35 @@ def configuration(value):
     formal_layers = value.get("enableFormalLayers", False)
     if type(formal_layers) is not bool:
         raise ValueError("enableFormalLayers must be a Boolean")
+    enable_tcm = value.get("enableTcm", False)
+    if type(enable_tcm) is not bool:
+        raise ValueError("enableTcm must be a Boolean")
+    itcm_base = value.get("itcmBase", 0x00010000)
+    itcm_size = value.get("itcmSize", 0x00004000)
+    dtcm_base = value.get("dtcmBase", 0x20010000)
+    dtcm_size = value.get("dtcmSize", 0x00008000)
+    if enable_tcm:
+        for name, val in (("itcmBase", itcm_base), ("itcmSize", itcm_size),
+                          ("dtcmBase", dtcm_base), ("dtcmSize", dtcm_size)):
+            if type(val) is not int or val < 0:
+                raise ValueError(f"{name} must be a non-negative integer")
+        if itcm_size == 0 and dtcm_size == 0:
+            raise ValueError("enableTcm requires non-zero itcmSize or dtcmSize")
+        for label, base, size in (("ITCM", itcm_base, itcm_size), ("DTCM", dtcm_base, dtcm_size)):
+            if size > 0 and (base > 0xFFFFFFFF or (base & 3) or (size & 3) or base + size > 0x100000000):
+                raise ValueError(f"{label} region must be word-aligned and fit RV32")
+        if itcm_size > 0 and dtcm_size > 0 and not (itcm_base + itcm_size <= dtcm_base or dtcm_base + dtcm_size <= itcm_base):
+            raise ValueError("ITCM and DTCM regions must not overlap")
+    enable_fpu = value.get("enableFpu", False)
+    if type(enable_fpu) is not bool:
+        raise ValueError("enableFpu must be a Boolean")
+    icache_bytes = value.get("iCacheBytes", 0)
+    if type(icache_bytes) is not int or icache_bytes not in (0, 4096, 8192):
+        raise ValueError("iCacheBytes must be 0, 4096, or 8192")
+    if enable_tcm and icache_bytes > 0:
+        for label, base, size in (("ITCM", itcm_base, itcm_size), ("DTCM", dtcm_base, dtcm_size)):
+            if size > 0 and ((base & 15) or (size & 15)):
+                raise ValueError(f"{label} region must be 16-byte aligned when iCacheBytes > 0")
     result = {"resetVector": reset, "enableM": enable_m, "enableC": enable_c, "protectedMode": protected,
               "enableDebug": debug, "enableA": atomic, "multiplyBitsPerCycle": multiply_bits,
               "axiConcurrent": axi_concurrent, "branchPrediction": branch_prediction, **bits}
@@ -107,6 +143,13 @@ def configuration(value):
         result["enableSba"] = True
     if formal_layers:
         result["enableFormalLayers"] = True
+    if enable_tcm:
+        result |= {"enableTcm": True, "itcmBase": itcm_base, "itcmSize": itcm_size,
+                   "dtcmBase": dtcm_base, "dtcmSize": dtcm_size}
+    if enable_fpu:
+        result["enableFpu"] = True
+    if icache_bytes:
+        result["iCacheBytes"] = icache_bytes
     return result
 
 
@@ -199,9 +242,11 @@ def main():
                 rtl.append(path)
         if not rtl or not (work / "rtl" / f"{args.top}.sv").exists():
             raise RuntimeError("Missing generated RTL")
+        if args.top == "DitDahE2" and params.get("iCacheBytes", 0) > 0:
+            rtl.append(ROOT / "ditdah_e2/src/Sram.sv")
         core = args.top == "DitDahE2"
-        instructions = INSTRUCTIONS + (A_INSTRUCTIONS if params["enableA"] else []) + (M_INSTRUCTIONS if params["enableM"] else []) + (C_INSTRUCTIONS if params["enableC"] else []) + [name for extension in bit_extensions for name in BIT_INSTRUCTIONS[extension]]
-        extensions = ["I", "Zicsr", "Zicntr", "Zifencei"] + (["A"] if params["enableA"] else []) + (["M"] if params["enableM"] else []) + (["C"] if params["enableC"] else []) + bit_extensions
+        instructions = INSTRUCTIONS + (A_INSTRUCTIONS if params["enableA"] else []) + (M_INSTRUCTIONS if params["enableM"] else []) + (F_INSTRUCTIONS if params.get("enableFpu") else []) + (FC_INSTRUCTIONS if params.get("enableFpu") and params["enableC"] else []) + (C_INSTRUCTIONS if params["enableC"] else []) + [name for extension in bit_extensions for name in BIT_INSTRUCTIONS[extension]]
+        extensions = ["I", "Zicsr", "Zicntr", "Zifencei"] + (["A"] if params["enableA"] else []) + (["M"] if params["enableM"] else []) + (["F"] if params.get("enableFpu") else []) + (["C"] if params["enableC"] else []) + bit_extensions
         manifest = {
             "parameters": params, "top": args.top, "isaComplete": False,
             "instructions": instructions if core else [], "privilegedArchitecture": False,

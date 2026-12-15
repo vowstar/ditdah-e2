@@ -204,7 +204,7 @@ object DitDahE2 extends Generator[Parameters, CoreLayers, CoreIO, CoreProbe]:
       xFwdM2 := false.B
     }
 
-  private def debugBackend(debug: Interface[DebugHartIO], csr: Interface[CsrIO], io: Interface[CoreIO],
+  private def debugBackend(debug: Interface[DebugHartIO], csr: Interface[CsrIO], dataBus: Wire[MemoryPort],
       registers: Seq[Reg[UInt]], debugAccess: Referable[Bool], debugInjectionActive: Referable[Bool],
       debugDataOwner: Wire[Bool], programData: Wire[MemoryPort])
       (using Arena, Context, Block, InstanceContext): Unit =
@@ -232,13 +232,13 @@ object DitDahE2 extends Generator[Parameters, CoreLayers, CoreIO, CoreProbe]:
     debug.protection.machine := csr.dataMachine
     val debugMemory = debug.memory.request.valid | debug.memory.response.ready
     debugDataOwner := (debugAccess & !debugInjectionActive) | debugMemory
-    debug.memory.request.ready := io.data.request.ready & debugMemory
-    debug.memory.response.valid := io.data.response.valid & debugMemory
-    debug.memory.response.bits :<= io.data.response.bits
+    debug.memory.request.ready := dataBus.request.ready & debugMemory
+    debug.memory.response.valid := dataBus.response.valid & debugMemory
+    debug.memory.response.bits :<= dataBus.response.bits
     when(debugMemory) {
-      io.data.request.valid := debug.memory.request.valid
-      io.data.request.bits :<= debug.memory.request.bits
-      io.data.response.ready := debug.memory.response.ready
+      dataBus.request.valid := debug.memory.request.valid
+      dataBus.request.bits :<= debug.memory.request.bits
+      dataBus.response.ready := debug.memory.response.ready
       programData.request.ready := false.B
       programData.response.valid := false.B
     }
@@ -317,34 +317,75 @@ object DitDahE2 extends Generator[Parameters, CoreLayers, CoreIO, CoreProbe]:
     val debugLocalRead = Wire(UInt(32))
     debugLocalRead := 0.U(32)
     val programData = Wire(new MemoryPort)
-    io.data :<>= programData
+    val dataBus = Wire(new MemoryPort)
+    dataBus :<>= programData
+    val instBus = Wire(new MemoryPort)
+    val instExtBus = Wire(new MemoryPort)
+    val icacheInvalidate = Wire(Bool())
+    icacheInvalidate := false.B
+    val icacheLineAllowed = Option.when(p.iCacheBytes > 0)(Wire(Bool()))
+    icacheLineAllowed.foreach(_ := true.B)
+    val sbaBus = Option.when(p.enableSba)(Wire(new MemoryPort))
+    connectSubunits(() => {
+      if p.enableTcm then
+        val tcm = TcmInterface.instantiate(p)
+        tcm.io.clock := io.clock.clock
+        tcm.io.reset := coreReset
+        tcm.io.instCore :<>= instBus
+        tcm.io.dataCore :<>= dataBus
+        instExtBus :<>= tcm.io.instExt
+        io.data :<>= tcm.io.dataExt
+        if p.itcmSize > 0 then io.itcm.get :<>= tcm.io.itcm.get
+        if p.dtcmSize > 0 then io.dtcm.get :<>= tcm.io.dtcm.get
+        if p.enableSba then
+          tcm.io.sbaCore.get :<>= sbaBus.get
+          io.systemBus.get :<>= tcm.io.sbaExt.get
+      else
+        instExtBus :<>= instBus
+        io.data :<>= dataBus
+        if p.enableSba then io.systemBus.get :<>= sbaBus.get
+      if p.iCacheBytes > 0 then
+        val icache = InstructionCache.instantiate(p)
+        icache.io.clock := io.clock.clock
+        icache.io.reset := coreReset
+        icache.io.invalidate := icacheInvalidate
+        icache.io.lineFillAllowed := icacheLineAllowed.get
+        icache.io.core :<>= instExtBus
+        io.instruction :<>= icache.io.memory
+      else
+        io.instruction :<>= instExtBus
+    })
     val fetch = Fetch.instantiate(p)
     fetch.io.clock := io.clock.clock
     fetch.io.reset := coreReset
     val csr = Csr.instantiate(p)
-    csr.io.clock := io.clock.clock
-    csr.io.reset := coreReset
-    csr.io.interrupts.software := io.msip.lines.asBits.bit(0)
-    csr.io.interrupts.timer := io.mtip.lines.asBits.bit(0)
-    csr.io.interrupts.external := io.meip.lines.asBits.bit(0)
-    csr.io.timeValue := io.timeValue
-    csr.io.debugAccess := debugAccess
-    csr.io.debugHalted := debugFreeze
-    csr.io.debugRestore := debugResume
-    csr.io.debugUser := debugResumeUser
-    fetch.io.machine := !csr.io.userMode
-    csr.io.instructionProtection.address := fetch.io.memory.request.bits.address
-    csr.io.instructionProtection.size := 2.U(2)
-    csr.io.instructionProtection.machine := fetch.io.memory.request.bits.machine
-    csr.io.instructionProtection.kind := 2.U(2)
-    if p.protectedMode then
-      val protection = MemoryProtection.instantiate(p)
-      protection.io.clock := io.clock.clock
-      protection.io.reset := coreReset
-      protection.io.allowed := csr.io.instructionProtection.allowed
-      protection.io.input :<>= fetch.io.memory
-      io.instruction :<>= protection.io.output
-    else io.instruction :<>= fetch.io.memory
+    connectSubunits(() => {
+      csr.io.clock := io.clock.clock
+      csr.io.reset := coreReset
+      csr.io.interrupts.software := io.msip.lines.asBits.bit(0)
+      csr.io.interrupts.timer := io.mtip.lines.asBits.bit(0)
+      csr.io.interrupts.external := io.meip.lines.asBits.bit(0)
+      csr.io.timeValue := io.timeValue
+      csr.io.debugAccess := debugAccess
+      csr.io.debugHalted := debugFreeze
+      csr.io.debugRestore := debugResume
+      csr.io.debugUser := debugResumeUser
+      csr.io.instructionProtection.address := fetch.io.memory.request.bits.address
+      csr.io.instructionProtection.size := 2.U(2)
+      csr.io.instructionProtection.machine := fetch.io.memory.request.bits.machine
+      csr.io.instructionProtection.kind := 2.U(2)
+      if p.protectedMode then
+        val protection = MemoryProtection.instantiate(p)
+        protection.io.clock := io.clock.clock
+        protection.io.reset := coreReset
+        protection.io.allowed := csr.io.instructionProtection.allowed
+        if p.iCacheBytes > 0 then
+          protection.io.lineAllowed.get := csr.io.instructionLineAllowed.get
+          icacheLineAllowed.get := protection.io.outputLineAllowed.get
+        protection.io.input :<>= fetch.io.memory
+        instBus :<>= protection.io.output
+      else instBus :<>= fetch.io.memory
+    })
     val xValid = RegInit(false.B)
     val x = Reg(new Instruction)
     val xFaultSecondHalf = Reg(Bool())
@@ -362,6 +403,10 @@ object DitDahE2 extends Generator[Parameters, CoreLayers, CoreIO, CoreProbe]:
     val xTruncated = RegInit(false.B)
     val mValid = RegInit(false.B)
     val m = Reg(new Completion)
+    val mFpWrites = Option.when(p.enableFpu)(RegInit(false.B))
+    val mFpLoad = Option.when(p.enableFpu)(RegInit(false.B))
+    val mFpFlagsValid = Option.when(p.enableFpu)(RegInit(false.B))
+    val mFpFlags = Option.when(p.enableFpu)(RegInit(0.U(5)))
     val sent = RegInit(false.B)
     val architecturalPc = RegInit(BigInt(p.resetVector).U(32))
     val sleeping = RegInit(false.B)
@@ -370,10 +415,14 @@ object DitDahE2 extends Generator[Parameters, CoreLayers, CoreIO, CoreProbe]:
     val retirementOrderHi = RegInit(0.U(32))
     val retirementOrder = (retirementOrderHi.asBits ## retirementOrderLo.asBits).asUInt
     val handlerPending = RegInit(false.B)
+    val tailPrefetchValid = RegInit(false.B)
+    val tailPrefetchKind = RegInit(0.U(2))
 
     val localWake = csr.io.interruptPending =/= 0.U(12)
     val eligibleInterrupt = localWake & csr.io.interruptsEnabled & !debugStop & !debugStep
     val interrupt = !mValid & eligibleInterrupt
+    val interruptKind = csr.io.interruptPending.asBits.bit(11).?(3.U(2),
+      csr.io.interruptPending.asBits.bit(3).?(1.U(2), 2.U(2)))
     val interruptCause = csr.io.interruptPending.asBits.bit(11).?(0x8000000bL.U(32),
       csr.io.interruptPending.asBits.bit(3).?(0x80000003L.U(32), 0x80000007L.U(32)))
     val waking = sleeping & localWake & !debugStop
@@ -435,6 +484,11 @@ object DitDahE2 extends Generator[Parameters, CoreLayers, CoreIO, CoreProbe]:
     val loadValue = extractLoad(programData.response.bits.data, lane, m.size, m.unsignedLoad)
     val writeback = m.csr.?(debugLocalSelected.?(debugLocalRead, csr.io.readData), m.load.?(loadValue, m.value))
     val actualWriteback = complete & !debugBreakpoint & !failed & m.writes & (m.rd =/= 0.U(5)) & !coreReset.asBool
+    if p.enableFpu then
+      val fpCommit = complete & !debugBreakpoint & !failed & !m.injected & !coreReset.asBool
+      csr.io.fpFlagsCommit.get := fpCommit & mFpFlagsValid.get
+      csr.io.fpFlagsValue.get := mFpFlags.get
+      csr.io.fpStateDirty.get := fpCommit & (mFpWrites.get | (mFpFlagsValid.get & (mFpFlags.get =/= 0.U(5))))
     io.retire.valid := complete & !debugBreakpoint & !coreReset.asBool & !m.injected
     io.retire.userMode := m.userMode
     io.retire.pc := m.instruction.pc
@@ -563,6 +617,18 @@ object DitDahE2 extends Generator[Parameters, CoreLayers, CoreIO, CoreProbe]:
     isBit := false.B
     bitUsesRs2 := false.B
     bitValue := 0.U(32)
+    val isFlw = Wire(Bool()); isFlw := false.B
+    val isFsw = Wire(Bool()); isFsw := false.B
+    val isFpuExec = Wire(Bool()); isFpuExec := false.B
+    val fpLegal = Wire(Bool()); fpLegal := false.B
+    val fpWritesRd = Wire(Bool()); fpWritesRd := false.B
+    val fpWritesIntRd = Wire(Bool()); fpWritesIntRd := false.B
+    val fpUsesIntRs1 = Wire(Bool()); fpUsesIntRs1 := false.B
+    val fpLoadUse = Wire(Bool()); fpLoadUse := false.B
+    val fpStoreData = Wire(UInt(32)); fpStoreData := 0.U(32)
+    val fpuReady = Wire(Bool()); fpuReady := true.B
+    val fpuValue = Wire(UInt(32)); fpuValue := 0.U(32)
+    val fpuFlags = Wire(UInt(5)); fpuFlags := 0.U(5)
     val isLui = opcode === 0x37.B(7)
     val isAuipc = opcode === 0x17.B(7)
     val isLoad = (opcode === 0x03.B(7)) & ((funct3.asUInt <= 2.U(3)) |
@@ -579,8 +645,8 @@ object DitDahE2 extends Generator[Parameters, CoreLayers, CoreIO, CoreProbe]:
     val isCsr = (opcode === 0x73.B(7)) & (funct3.bits(1, 0) =/= 0.B(2))
     val isMret = decoded === 0x30200073.U(32)
     val isWfi = decoded === 0x10500073.U(32)
-    val legal = encodingLegal & (isImmediate | isRegister | isMultiplyDivide | isBit | isAtomic | isLui | isAuipc | isLoad | isStore | isBranch | isJal | isJalr | isBreak | isCall | isFence | isFenceI | isCsr | isMret | isWfi)
-    val use1 = isImmediate | isRegister | isMultiplyDivide | isBit | isAtomic | isLoad | isStore | isBranch | isJalr | (isCsr & !funct3.bit(2))
+    val legal = encodingLegal & (isImmediate | isRegister | isMultiplyDivide | isBit | isAtomic | isLui | isAuipc | isLoad | isStore | isBranch | isJal | isJalr | isBreak | isCall | isFence | isFenceI | isCsr | isMret | isWfi | fpLegal)
+    val use1 = isImmediate | isRegister | isMultiplyDivide | isBit | isAtomic | isLoad | isStore | isBranch | isJalr | (isCsr & !funct3.bit(2)) | fpUsesIntRs1
     val use2 = isRegister | isMultiplyDivide | bitUsesRs2 | (isAtomic & !isLr) | isStore | isBranch
     val producer = mValid & m.writes & (m.rd =/= 0.U(5)) & !m.trap
     val rawMatch1 = xFwdM1 & mValid & !m.trap
@@ -615,9 +681,9 @@ object DitDahE2 extends Generator[Parameters, CoreLayers, CoreIO, CoreProbe]:
     val arithmeticValue = Wire(UInt(32))
     arithmeticReady := true.B
     arithmeticValue := 0.U(32)
-    val advance = triggerNative | (xValid & (!mValid | complete) & !loadUse & !nonCsrTrap & !serialM &
+    val advance = triggerNative | (xValid & (!mValid | complete) & !loadUse & !fpLoadUse & !nonCsrTrap & !serialM &
       (!(isCsr | isMret | isWfi | isFenceI) | !mValid) & !eligibleInterrupt & !sleeping &
-      (!isMultiplyDivide | x.fault | arithmeticReady) & (!debugStop | xInjected) & !triggerMatched)
+      (!isMultiplyDivide | x.fault | arithmeticReady) & (!isFpuExec | x.fault | fpuReady) & (!debugStop | xInjected) & !triggerMatched)
     io.mulDiv.start := false.B
     io.mulDiv.resultValid := false.B
     io.mulDiv.finish := false.B
@@ -650,6 +716,39 @@ object DitDahE2 extends Generator[Parameters, CoreLayers, CoreIO, CoreProbe]:
         io.mulDiv.value := multiplyDivide.io.response.valid.?(multiplyDivide.io.response.bits, 0.U(32))
         when(started) { arithmeticPending := true.B }
         when(finished | trap | interrupt | (debugStop & !debugInjectionActive)) { arithmeticPending := false.B }
+      if p.enableFpu then
+        val fpuUnit = FpuUnit.instantiate(p)
+        fpuUnit.io.clock := io.clock.clock
+        fpuUnit.io.reset := coreReset
+        fpuUnit.io.cancel := trap | interrupt | (debugStop & !debugInjectionActive)
+        fpuUnit.io.decoded := decoded
+        fpuUnit.io.intRs1Data := a
+        fpuUnit.io.fpEnabled := csr.io.fpEnabled.get
+        fpuUnit.io.frm := csr.io.fpFrm.get
+        fpuUnit.io.canStart := xValid & !loadUse & !serialM & !nonCsrTrap & !eligibleInterrupt &
+          !sleeping & !x.fault & (!debugStop | xInjected) & !triggerMatched
+        fpuUnit.io.advance := advance
+        fpuUnit.io.mValid := mValid
+        fpuUnit.io.mTrap := m.trap
+        fpuUnit.io.mRd := m.rd
+        fpuUnit.io.mFpWrites := mFpWrites.get
+        fpuUnit.io.mFpLoad := mFpLoad.get
+        fpuUnit.io.mValue := m.value
+        fpuUnit.io.loadValue := loadValue
+        fpuUnit.io.returnedLoad := returnedLoad
+        fpuUnit.io.commitWrite := complete & !debugBreakpoint & !failed & mFpWrites.get & !coreReset.asBool
+        isFlw := fpuUnit.io.isFlw
+        isFsw := fpuUnit.io.isFsw
+        isFpuExec := fpuUnit.io.isFpuExec
+        fpLegal := fpuUnit.io.fpLegal
+        fpWritesRd := fpuUnit.io.fpWritesRd
+        fpWritesIntRd := fpuUnit.io.fpWritesIntRd
+        fpUsesIntRs1 := fpuUnit.io.fpUsesIntRs1
+        fpLoadUse := fpuUnit.io.fpLoadUse
+        fpStoreData := fpuUnit.io.fpStoreData
+        fpuReady := fpuUnit.io.fpuReady
+        fpuValue := fpuUnit.io.fpuValue
+        fpuFlags := fpuUnit.io.fpuFlags
     })
     io.status.loadUse := xValid & loadUse
     io.status.forward := advance & (!m.load | returnedLoad) & (match1 | match2)
@@ -664,7 +763,9 @@ object DitDahE2 extends Generator[Parameters, CoreLayers, CoreIO, CoreProbe]:
     // Separate PC-relative and register-relative adders keep branch targets off the forwarding cone.
     val pcOffset = isAuipc.?((bits.bits(31, 12) ## 0.B(12)).asUInt, isJal.?(immJ, immB))
     val pcTarget = (x.pc + pcOffset).asBits.bits(31, 0).asUInt
-    val regOffset = isStore.?(immS, immI)
+    val isLoadAny = isLoad | isFlw
+    val isStoreAny = isStore | isFsw
+    val regOffset = isStoreAny.?(immS, immI)
     val regTarget = (a + regOffset).asBits.bits(31, 0).asUInt
     val address = isAtomic.?(a, regTarget)
     // Shared 33-bit adder/subtractor for ALU ADD/SUB/SLT/SLTU and branch comparisons.
@@ -685,7 +786,7 @@ object DitDahE2 extends Generator[Parameters, CoreLayers, CoreIO, CoreProbe]:
     val target = isJalr.?((regTarget.asBits.bits(31, 1) ## 0.B(1)).asUInt, pcTarget)
     val badTarget = jump & (if p.enableC then target.asBits.bit(0) else target.asBits.bits(1, 0) =/= 0.B(2))
     val size = funct3.bits(1, 0).asUInt
-    val badData = (isLoad | isStore | isAtomic) & (
+    val badData = (isLoadAny | isStoreAny | isAtomic) & (
       ((size === 2.U(2)) & (address.asBits.bits(1, 0) =/= 0.B(2))) |
       ((size === 1.U(2)) & address.asBits.bit(0)))
     val injectedControl = xInjected & (isBranch | isJal | isJalr | isAuipc | isMret | isFenceI)
@@ -700,17 +801,18 @@ object DitDahE2 extends Generator[Parameters, CoreLayers, CoreIO, CoreProbe]:
     tval := rawInstruction
     when(isBreak) { cause := 3.U(4); tval := x.pc }
     when(isCall) { cause := xUser.?(8.U(4), 11.U(4)); tval := 0.U(32) }
-    when(badData) { cause := (isStore | (isAtomic & !isLr)).?(6.U(4), 4.U(4)); tval := address }
+    when(badData) { cause := (isStoreAny | (isAtomic & !isLr)).?(6.U(4), 4.U(4)); tval := address }
     when(badTarget) { cause := 0.U(4); tval := target }
     when(x.fault) { cause := 1.U(4); tval := xFaultAddress }
     when(triggerNative) { cause := 3.U(4); tval := x.pc }
     val xDataAccepted = issueExecution(() => {
+      val storePayload = isFsw.?(fpStoreData, b)
       if !p.protectedMode && !p.enableDebug && !p.enableA then
-        val memoryEligible = xValid & (!mValid | complete) & !loadUse & !nonCsrTrap & !serialM &
+        val memoryEligible = xValid & (!mValid | complete) & !loadUse & !fpLoadUse & !nonCsrTrap & !serialM &
           !eligibleInterrupt & !sleeping & !triggerMatched & !triggerNative
         val memoryFault = x.fault | xTruncated | !encodingLegal | badData
-        issueOrdinary(p, programData, memoryEligible, isLoad, isStore, memoryFault, address, b, size)
-      else issueOrdinary(p, programData, advance, isLoad, isStore, fault, address, b, size)
+        issueOrdinary(p, programData, memoryEligible, isLoadAny, isStoreAny, memoryFault, address, storePayload, size)
+      else issueOrdinary(p, programData, advance, isLoadAny, isStoreAny, fault, address, storePayload, size)
     })
     val csrOperand = funct3.bit(2).?((0.B(27) ## bits.bits(19, 15)).asUInt, a)
     val value = executeValue(() => {
@@ -735,13 +837,15 @@ object DitDahE2 extends Generator[Parameters, CoreLayers, CoreIO, CoreProbe]:
         gated(funct3 === 7.B(3), (a.asBits & aluRhs.asBits).asUInt)).reduce(_ | _).asUInt
       // Result overrides are disjoint; select them without a priority chain.
       Seq(
-        gated(!(isLui | isAuipc | isJal | isJalr | isMultiplyDivide | isBit | isCsr | isLoad | isStore | isAtomic), alu),
+        gated(!(isLui | isAuipc | isJal | isJalr | isMultiplyDivide | isBit | isCsr | isLoadAny | isStoreAny | isAtomic | isFpuExec), alu),
         gated(isLui, (bits.bits(31, 12) ## 0.B(12)).asUInt),
         gated(isAuipc, pcTarget),
         gated(isJal | isJalr, sequential),
         gated(isMultiplyDivide, arithmeticValue),
         gated(isBit, bitValue),
         gated(isCsr, csrOperand),
+        gated(isFpuExec, fpuValue),
+        gated(isFsw, fpStoreData),
         gated(isLoad | isStore | isAtomic, b)).reduce(_ | _).asUInt
     })
 
@@ -753,13 +857,19 @@ object DitDahE2 extends Generator[Parameters, CoreLayers, CoreIO, CoreProbe]:
     predTarget := 0.U(32)
     fetch.io.predict := false.B
     fetch.io.predictedTarget := 0.U(32)
+    val tailChain = Wire(Bool())
+    val tailHit = Wire(Bool())
+    val tailMiss = Wire(Bool())
+    val branchRedirect = Wire(Bool())
+    val redirect = Wire(Bool())
+    val xNextPc = Wire(UInt(32))
     connectPrediction(() => {
       if p.branchPrediction then
         val prediction = BranchPrediction.instantiate(p)
         prediction.io.clock := io.clock.clock
         prediction.io.reset := coreReset
         prediction.io.fetchPc := fetch.io.output.bits.pc
-        prediction.io.fetchMachine := !csr.io.userMode
+        prediction.io.fetchMachine := !csr.io.userMode | tailHit
         prediction.io.fetchFault := fetch.io.output.bits.fault
         prediction.io.fetchAccepted := fetch.io.output.valid & fetch.io.output.ready
         prediction.io.learn := advance & isBranch & branchTaken & bits.bit(31) & !fault & !xInjected
@@ -773,29 +883,39 @@ object DitDahE2 extends Generator[Parameters, CoreLayers, CoreIO, CoreProbe]:
         val jalrTargetMatch = predTgt === (regTarget.asBits.bits(31, 1) ## 0.B(1)).asUInt
         val predMatch = jump.?(isJalr.?(jalrTargetMatch, xPredPcMatch), xPredSeqMatch)
         prediction.io.executeNextPc := predMatch.?(predTgt, (predTgt.asBits ^ 1.B(32)).asUInt)
-        prediction.io.clear := trap | interrupt | returning | waiting | waking | synchronized |
+        prediction.io.clear := trap | interrupt | returning | tailMiss | waiting | waking | synchronized |
           synchronizing | debugStop | debugResume | (advance & isFenceI)
         fetch.io.predict := prediction.io.predict
         fetch.io.predictedTarget := prediction.io.target
         predicted := prediction.io.executePredicted
         predictionCorrection := prediction.io.correction
     })
-    val branchRedirect = advance & !fault & ((jump & !predicted) | predictionCorrection)
-    val otherRedirect = trap | interrupt | returning | waiting | waking | synchronized | debugResume
-    val redirect = otherRedirect | branchRedirect
-    val xNextPc = jump.?(target, sequential)
-    val nonBranchTarget = debugResume.?(debugResumePc, (trap | interrupt).?(csr.io.trapTarget,
-      returning.?(csr.io.returnPc, (waiting | synchronized).?(m.nextPc, architecturalPc))))
-    fetch.io.redirect := redirect
-    fetch.io.redirectRequest := branchRedirect
-    fetch.io.target := otherRedirect.?(nonBranchTarget, xNextPc)
-    fetch.io.pause := trap | interrupt | sleeping | waiting | synchronizing | (advance & isFenceI & !fault) | debugStop
-    // Fetch already gates output.valid and assemble with !flush (!redirect & !pause).
-    fetch.io.output.ready := (!xValid | advance) & !sleeping & !eligibleInterrupt & !debugStop
-    io.status.redirect := redirect
+    connectSubunits(() => {
+      tailChain := returning & localWake & csr.io.tailChainEnabled & !debugStop & !debugStep
+      tailHit := tailPrefetchValid & interrupt & (interruptKind === tailPrefetchKind)
+      tailMiss := tailPrefetchValid & !interrupt & !debugStop & !debugResume
+      val returningOffer = returning & (tailChain | !csr.io.mppUser) & !debugStop & !debugStep
+      val interruptOffer = interrupt & !tailHit & !csr.io.userMode
+      icacheInvalidate := synchronized
+      fetch.io.machine := !csr.io.userMode | tailHit
+      branchRedirect := advance & !fault & ((jump & !predicted) | predictionCorrection)
+      val otherRedirect = trap | (interrupt & !tailHit) | returning | tailMiss | waiting | waking | synchronized | debugResume
+      redirect := otherRedirect | branchRedirect
+      xNextPc := jump.?(target, sequential)
+      val nonBranchTarget = debugResume.?(debugResumePc, (trap | interrupt).?(csr.io.trapTarget,
+        returning.?(tailChain.?(csr.io.tailChainTarget, csr.io.returnPc),
+          (waiting | synchronized).?(m.nextPc, architecturalPc))))
+      fetch.io.redirect := redirect
+      fetch.io.redirectRequest := branchRedirect | interruptOffer | returningOffer | tailMiss
+      fetch.io.target := otherRedirect.?(nonBranchTarget, xNextPc)
+      fetch.io.pause := trap | (sleeping & !interrupt) | waiting | synchronizing | (advance & isFenceI & !fault) | debugStop
+      // Fetch already gates output.valid and assemble with !flush (!redirect & !pause).
+      fetch.io.output.ready := (!xValid | advance) & !sleeping & (!eligibleInterrupt | tailHit) & !debugStop
+      io.status.redirect := redirect
+    })
     val xRd = bits.bits(11, 7).asUInt
-    val xWrites = isImmediate | isRegister | isMultiplyDivide | isBit | isAtomic | isLui | isAuipc | isLoad | isJal | isJalr | isCsr
-    val xValueNeeded = (xWrites & !isLoad) | isStore | isAtomic | isCsr
+    val xWrites = isImmediate | isRegister | isMultiplyDivide | isBit | isAtomic | isLui | isAuipc | isLoad | isJal | isJalr | isCsr | fpWritesIntRd
+    val xValueNeeded = (xWrites & !isLoad) | isStoreAny | fpWritesRd | isAtomic | isCsr
     val xUse1Valid = use1 & legal & !x.fault
     val xUse2Valid = use2 & legal & !x.fault
     val nextMProducer = advance.?(xWrites & (xRd =/= 0.U(5)), producer & !complete)
@@ -830,11 +950,16 @@ object DitDahE2 extends Generator[Parameters, CoreLayers, CoreIO, CoreProbe]:
         m.rd := xRd
         m.writes := xWrites
         when(xValueNeeded) { m.value := value }
-        m.load := isLoad | isAtomic
-        m.store := isStore | (isAtomic & !isLr)
+        m.load := isLoadAny | isAtomic
+        m.store := isStoreAny | (isAtomic & !isLr)
         m.atomicOperation := atomicOperation
+        if p.enableFpu then
+          mFpWrites.get := fpWritesRd
+          mFpLoad.get := isFlw
+          mFpFlagsValid.get := isFpuExec
+          when(isFpuExec) { mFpFlags.get := fpuFlags }
         if p.protectedMode || p.enableDebug || p.enableA then
-          when(isLoad | isStore | isAtomic) { m.address := address }
+          when(isLoadAny | isStoreAny | isAtomic) { m.address := address }
         m.size := size
         m.unsignedLoad := funct3.bit(2)
         m.csr := isCsr
@@ -843,9 +968,9 @@ object DitDahE2 extends Generator[Parameters, CoreLayers, CoreIO, CoreProbe]:
         m.fenceI := isFenceI
         m.trap := fault
         when(fault) { m.cause := cause }
-        when(fault | isLoad | isStore | isAtomic | isCsr) {
+        when(fault | isLoadAny | isStoreAny | isAtomic | isCsr) {
           m.tval := (if !p.protectedMode && !p.enableDebug && !p.enableA then
-            (!fault & (isLoad | isStore)).?(address, tval) else tval)
+            (!fault & (isLoadAny | isStoreAny)).?(address, tval) else tval)
         }
       }
       when(xValid & !advance & actualWriteback & (rs1 === m.rd)) { xA := writeback }
@@ -863,14 +988,16 @@ object DitDahE2 extends Generator[Parameters, CoreLayers, CoreIO, CoreProbe]:
         if p.branchPrediction then
           xPredPcMatch := nextXPredPcMatch
           xPredSeqMatch := nextXPredSeqMatch
-        xUser := csr.io.userMode
+        xUser := tailHit.?(false.B, csr.io.userMode)
         xInjected := false.B
         xSequence := 0.U(3)
         xTruncated := false.B
       }
+      tailPrefetchValid := tailChain
+      when(tailChain) { tailPrefetchKind := interruptKind }
       when(waiting) { sleeping := !localWake & !debugStep }
       when(waking | trap | interrupt | debugStop | debugResume) { sleeping := false.B }
-      when(trap | interrupt | returning | waiting | waking | synchronized) { xValid := false.B; mValid := false.B }
+      when(trap | (interrupt & !tailHit) | returning | tailMiss | waiting | waking | synchronized) { xValid := false.B; mValid := false.B }
       when(debugResume | (debugStop & !xInjected)) { xValid := false.B }
     })
     connectSubunits(() => {
@@ -879,7 +1006,7 @@ object DitDahE2 extends Generator[Parameters, CoreLayers, CoreIO, CoreProbe]:
         val debug = DebugHart.instantiate(DebugHartParameters(p.resetVector, p.enableC, p.protectedMode))
         dm.io.clock := io.clock.clock
         dm.io.reset := io.reset.reset
-        if p.enableSba then io.systemBus.get :<>= dm.io.systemBus.get
+        if p.enableSba then sbaBus.get :<>= dm.io.systemBus.get
         if p.enableJtag then DitDahE2DebugTransport.connect(p, io.clock, io.reset, io.jtag.get, dm.io.dmi)
         else dm.io.dmi :<>= io.dmi.get
         debug.io.clock := io.clock.clock
@@ -910,7 +1037,7 @@ object DitDahE2 extends Generator[Parameters, CoreLayers, CoreIO, CoreProbe]:
           xDecoded, xEncodingLegal, xA, xB, xFwdM1, xFwdM2, frontWord, frontLength, expanded, expansionLegal,
           nextXA, nextXB, expUsesRs1, expUsesRs2, m, mValid, mCsrAddress, mCsrOperation, mCsrWrite,
           complete, failed, actualWriteback, writeback, debugLocalSelected, debugStop, debugResume, coreReset)
-        debugBackend(debug.io, csr.io, io, registers, debugAccess, debugInjectionActive, debugDataOwner, programData)
+        debugBackend(debug.io, csr.io, dataBus, registers, debugAccess, debugInjectionActive, debugDataOwner, programData)
     })
     connectSubunits(() => {
       DitDahE2Formal.safety(p.enableFormalLayers) {

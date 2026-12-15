@@ -85,6 +85,18 @@ object Pmp extends Generator[Parameters, UnitLayers, PmpIO, UnitProbe]:
             (query.kind === 2.U(2)).?(config.bit(2), config.bit(0) & config.bit(1))))
         when(overlap) { permitted := complete & ((query.machine & !config.bit(7)) | permission) }
       query.allowed := valid & permitted
+    if p.protectedMode && p.iCacheBytes > 0 then
+      val lineBegin = (0.B(1) ## io.instruction.address.asBits.bits(31, 4) ## 0.B(4)).asUInt
+      val lineEnd = lineBegin + 16.U(33)
+      val linePermitted = Wire(Bool())
+      linePermitted := io.instruction.machine
+      for index <- (0 until 16).reverse do
+        val (active, lower, upper) = ranges(index)
+        val overlap = active & (lower < upper) & (lineBegin < upper) & (lineEnd > lower)
+        val complete = (lineBegin >= lower) & (lineEnd <= upper)
+        val config = configs(index).asBits
+        when(overlap) { linePermitted := complete & ((io.instruction.machine & !config.bit(7)) | config.bit(2)) }
+      io.instructionLineAllowed.get := (lineEnd <= 0x100000000L.U(33)) & linePermitted
     DitDahE2Formal.safety(p.enableFormalLayers) {
       for index <- 0 until 16 do
         val prevCfg = RegInit(0.U(8))

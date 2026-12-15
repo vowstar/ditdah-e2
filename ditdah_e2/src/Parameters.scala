@@ -11,7 +11,11 @@ case class Parameters(resetVector: Long = 0, enableM: Boolean = true, enableC: B
                       enableJtag: Boolean = false, jtagIdcode: Option[Long] = None,
                       triggerCount: Int = 0, enableSba: Boolean = false,
                       multiplyBitsPerCycle: Int = 4, axiConcurrent: Boolean = true,
-                      branchPrediction: Boolean = true, enableFormalLayers: Boolean = false) extends Parameter:
+                      branchPrediction: Boolean = true, enableFormalLayers: Boolean = false,
+                      enableTcm: Boolean = false,
+                      itcmBase: Long = 0x00010000L, itcmSize: Long = 0x00004000L,
+                      dtcmBase: Long = 0x20010000L, dtcmSize: Long = 0x00008000L,
+                      enableFpu: Boolean = false, iCacheBytes: Int = 0) extends Parameter:
   require(resetVector >= 0 && resetVector <= 0xffffffffL, "resetVector must fit RV32")
   require((resetVector & (if enableC then 1 else 3)) == 0, "resetVector must satisfy instruction alignment")
   require(Set(1, 2, 4).contains(multiplyBitsPerCycle), "multiplyBitsPerCycle must be one, two or four")
@@ -22,5 +26,19 @@ case class Parameters(resetVector: Long = 0, enableM: Boolean = true, enableC: B
   require(jtagIdcode.forall(id => id > 0 && id <= 0xffffffffL && (id & 1) == 1),
     "JTAG IDCODE must be an odd unsigned 32-bit value")
   require(!enableJtag || jtagIdcode.nonEmpty, "JTAG transport requires an explicit IDCODE")
+  require(Set(0, 4096, 8192).contains(iCacheBytes), "iCacheBytes must be 0, 4096, or 8192")
+  if enableTcm then
+    val tcmAlignMask = if iCacheBytes > 0 then 15L else 3L
+    require(itcmSize >= 0 && dtcmSize >= 0 && (itcmSize > 0 || dtcmSize > 0),
+      "TCM requires at least one non-empty ITCM or DTCM bank")
+    if itcmSize > 0 then
+      require(itcmBase >= 0 && itcmBase <= 0xffffffffL && (itcmBase & tcmAlignMask) == 0 && (itcmSize & tcmAlignMask) == 0 &&
+        itcmBase + itcmSize <= 0x100000000L, "ITCM region must satisfy alignment and fit RV32")
+    if dtcmSize > 0 then
+      require(dtcmBase >= 0 && dtcmBase <= 0xffffffffL && (dtcmBase & tcmAlignMask) == 0 && (dtcmSize & tcmAlignMask) == 0 &&
+        dtcmBase + dtcmSize <= 0x100000000L, "DTCM region must satisfy alignment and fit RV32")
+    if itcmSize > 0 && dtcmSize > 0 then
+      require(itcmBase + itcmSize <= dtcmBase || dtcmBase + dtcmSize <= itcmBase,
+        "ITCM and DTCM regions must not overlap")
 
 given upickle.default.ReadWriter[Parameters] = upickle.default.macroRW

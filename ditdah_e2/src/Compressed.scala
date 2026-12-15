@@ -55,11 +55,22 @@ object Compressed extends Generator[Parameters, UnitLayers, CompressedIO, UnitPr
         io.legal := true.B
         io.instruction := (memoryOffset ## prime1 ## 2.B(3) ## prime2 ## 3.B(7)).asUInt
       }
+      if p.enableFpu then
+        when(funct3 === 3.B(3)) {
+          io.legal := true.B
+          io.instruction := (memoryOffset ## prime1 ## 2.B(3) ## prime2 ## 7.B(7)).asUInt
+        }
       when(funct3 === 6.B(3)) {
         io.legal := true.B
         io.instruction := (memoryOffset.bits(11, 5) ## prime2 ## prime1 ## 2.B(3) ##
           memoryOffset.bits(4, 0) ## 0x23.B(7)).asUInt
       }
+      if p.enableFpu then
+        when(funct3 === 7.B(3)) {
+          io.legal := true.B
+          io.instruction := (memoryOffset.bits(11, 5) ## prime2 ## prime1 ## 2.B(3) ##
+            memoryOffset.bits(4, 0) ## 0x27.B(7)).asUInt
+        }
     }
     when(quadrant === 1.B(2)) {
       when(funct3 === 0.B(3)) {
@@ -117,6 +128,11 @@ object Compressed extends Generator[Parameters, UnitLayers, CompressedIO, UnitPr
         io.legal := rd =/= 0.B(5)
         io.instruction := (stackLoad ## 2.B(5) ## 2.B(3) ## rd ## 3.B(7)).asUInt
       }
+      if p.enableFpu then
+        when(funct3 === 3.B(3)) {
+          io.legal := true.B
+          io.instruction := (stackLoad ## 2.B(5) ## 2.B(3) ## rd ## 7.B(7)).asUInt
+        }
       when(funct3 === 4.B(3)) {
         io.legal := true.B
         when(rs2 === 0.B(5)) {
@@ -133,6 +149,12 @@ object Compressed extends Generator[Parameters, UnitLayers, CompressedIO, UnitPr
         io.instruction := (stackStore.bits(11, 5) ## rs2 ## 2.B(5) ## 2.B(3) ##
           stackStore.bits(4, 0) ## 0x23.B(7)).asUInt
       }
+      if p.enableFpu then
+        when(funct3 === 7.B(3)) {
+          io.legal := true.B
+          io.instruction := (stackStore.bits(11, 5) ## rs2 ## 2.B(5) ## 2.B(3) ##
+            stackStore.bits(4, 0) ## 0x27.B(7)).asUInt
+        }
     }
     when(!io.legal) {
       io.instruction := 0.U(32)

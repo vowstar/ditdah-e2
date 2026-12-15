@@ -25,4 +25,5 @@ class PmpIO(p: Parameters) extends HWBundle(p):
   val commitWrite = Flipped(Bool())
   val writeData = Flipped(UInt(32))
   val instruction = Aligned(new PmpAccess)
+  val instructionLineAllowed = Option.when(p.protectedMode && p.iCacheBytes > 0)(Aligned(Bool()))
   val data = Aligned(new PmpAccess)

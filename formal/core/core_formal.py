@@ -100,18 +100,23 @@ def mutate_trap_cancellation(content):
     def terms(name, visited=()):
         assert name not in visited, "Cyclic cancellation guard"
         expression = definitions.get(name, "").strip()
-        if name == "trap" or not re.fullmatch(r"\w+(?:\s*\|\s*\w+)*", expression):
+        if name == "trap" or "|" not in expression or not re.fullmatch(r"[\w\s&~()]+(?:\s*\|\s*[\w\s&~()]+)*", expression):
             return [name]
         result = []
         for item in re.split(r"\s*\|\s*", expression):
-            result.extend(terms(item, (*visited, name)))
+            item = item.strip()
+            if re.fullmatch(r"\w+", item):
+                result.extend(terms(item, (*visited, name)))
+            else:
+                result.append(item)
         return list(dict.fromkeys(result))
 
     initial = match[1].strip().removeprefix("(").removesuffix(")").strip()
     causes = list(dict.fromkeys(cause for item in re.split(r"\s*\|\s*", initial)
                                for cause in terms(item)))
-    assert {"trap", "interrupt", "returning", "waiting", "waking"} <= set(causes), "Changed cancellation semantics"
-    retained = " | ".join(cause for cause in causes if cause != "trap")
+    cause_names = {tok for c in causes for tok in re.findall(r"\b[A-Za-z_]\w*\b", c)}
+    assert {"trap", "interrupt", "returning", "waiting", "waking"} <= cause_names, "Changed cancellation semantics"
+    retained = " | ".join(cause for cause in causes if not re.fullmatch(r"\(?\s*trap\s*\)?", cause.strip()))
     replacement = f"xValid <= ~({retained}) & {match[2]};"
     return content[:match.start()] + replacement + content[match.end():]
 

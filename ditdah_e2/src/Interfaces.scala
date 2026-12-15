@@ -53,6 +53,15 @@ class MemoryPort extends Bundle:
   val request = Aligned(Decoupled(new MemoryRequest))
   val response = Flipped(Decoupled(new MemoryResponse))
 
+class TcmPort extends Bundle:
+  val enable = Aligned(Bool())
+  val write = Aligned(Bool())
+  val address = Aligned(UInt(32))
+  val writeData = Aligned(UInt(32))
+  val writeMask = Aligned(UInt(4))
+  val readData = Flipped(UInt(32))
+  val fault = Flipped(Bool())
+
 class InterruptLevels extends Bundle:
   val software = Aligned(Bool())
   val timer = Aligned(Bool())
@@ -223,6 +232,8 @@ class CoreIO(p: Parameters) extends HWBundle(p):
   val timeValue = Flipped(UInt(64))
   val instruction = Aligned(new MemoryPort)
   val data = Aligned(new MemoryPort)
+  val itcm = Option.when(p.enableTcm && p.itcmSize > 0)(Aligned(new TcmPort))
+  val dtcm = Option.when(p.enableTcm && p.dtcmSize > 0)(Aligned(new TcmPort))
   val systemBus = Option.when(p.enableSba)(Aligned(new MemoryPort))
   val retire = Aligned(new Retirement)
   val debugExecution = Option.when(p.enableDebug)(Aligned(new InjectedRetirement))

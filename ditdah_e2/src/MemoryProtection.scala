@@ -11,6 +11,8 @@ class MemoryProtectionIO(p: Parameters) extends HWBundle(p):
   val clock = Flipped(Clock())
   val reset = Flipped(Reset())
   val allowed = Flipped(Bool())
+  val lineAllowed = Option.when(p.iCacheBytes > 0)(Flipped(Bool()))
+  val outputLineAllowed = Option.when(p.iCacheBytes > 0)(Aligned(Bool()))
   val input = Flipped(new MemoryPort)
   val output = Aligned(new MemoryPort)
 
@@ -25,7 +27,10 @@ object MemoryProtection extends Generator[Parameters, UnitLayers, MemoryProtecti
     val denied = RegInit(false.B)
     val held = RegInit(false.B)
     val heldPermission = Reg(Bool())
+    val heldLineAllowed = Option.when(p.iCacheBytes > 0)(Reg(Bool()))
     val permitted = held.?(heldPermission, io.allowed)
+    if p.iCacheBytes > 0 then
+      io.outputLineAllowed.get := held.?(heldLineAllowed.get, io.lineAllowed.get)
     io.input.response.valid := active & (denied | io.output.response.valid)
     io.input.response.bits.data := denied.?(0.U(32), io.output.response.bits.data)
     io.input.response.bits.fault := denied | io.output.response.bits.fault
@@ -40,6 +45,7 @@ object MemoryProtection extends Generator[Parameters, UnitLayers, MemoryProtecti
     when(io.input.request.valid & !io.input.request.ready & !held) {
       held := true.B
       heldPermission := io.allowed
+      if p.iCacheBytes > 0 then heldLineAllowed.get := io.lineAllowed.get
     }
     when(complete) { active := false.B }
     when(accepted) {
