@@ -1025,7 +1025,7 @@ object DitDahE2 extends Generator[Parameters, CoreLayers, CoreIO, CoreProbe]:
         debugResumeUser := debug.io.core.resumeUser
         debugStep := debug.io.core.singleStep
         debugFreeze := debug.io.core.freezeCounters
-        debugAccess := debug.io.debug.status.halted
+        debugAccess := debug.io.debug.status.halted | debugInjectionActive
         debugBreakMachine := debug.io.core.ebreakMachine
         debugBreakUser := debug.io.core.ebreakUser
         debugInjectionActive := debug.io.core.injectionActive
@@ -1049,10 +1049,70 @@ object DitDahE2 extends Generator[Parameters, CoreLayers, CoreIO, CoreProbe]:
           !(io.retire.valid & !io.retire.trap) | ((io.retire.nextPc.asBits & alignMask.asBits).asUInt === 0.U(32)),
           "core_retire_nextpc_aligned"
         )
+        // Core instruction and data bus request stability and protocol discipline.
+        val instReqPayload = io.instruction.request.bits.address.asBits ##
+          io.instruction.request.bits.machine.asBits ##
+          io.instruction.request.bits.write.asBits ##
+          io.instruction.request.bits.data.asBits ##
+          io.instruction.request.bits.mask.asBits ##
+          io.instruction.request.bits.size.asBits ##
+          io.instruction.request.bits.operation.asBits
+        val dataReqPayload = io.data.request.bits.address.asBits ##
+          io.data.request.bits.machine.asBits ##
+          io.data.request.bits.write.asBits ##
+          io.data.request.bits.data.asBits ##
+          io.data.request.bits.mask.asBits ##
+          io.data.request.bits.size.asBits ##
+          io.data.request.bits.operation.asBits
+        DitDahE2Formal.assertDecoupledStable(
+          io.instruction.request.valid, io.instruction.request.ready, instReqPayload, 76, "core_inst_req_stable"
+        )
+        DitDahE2Formal.assertDecoupledStable(
+          io.data.request.valid, io.data.request.ready, dataReqPayload, 76, "core_data_req_stable"
+        )
+        DitDahE2Formal.assertActive(
+          !io.instruction.request.valid | (!io.instruction.request.bits.write &
+            (io.instruction.request.bits.size === 2.U(2)) &
+            (io.instruction.request.bits.operation === 0.U(4)) &
+            (io.instruction.request.bits.address.asBits.bits(1, 0) === 0.B(2))),
+          "core_inst_req_protocol"
+        )
+        // IRQ tail-chaining privilege and redirect invariants.
+        DitDahE2Formal.assertActive(!(sleeping & mValid), "core_sleep_no_m_valid")
+        DitDahE2Formal.assertActive(!(sleeping & tailPrefetchValid), "core_sleep_no_tail_prefetch")
+        DitDahE2Formal.assertActive(
+          !tailHit | (tailPrefetchValid & interrupt & (interruptKind === tailPrefetchKind)),
+          "core_tail_hit_requires_prefetch_irq"
+        )
+        DitDahE2Formal.assertActive(!(tailHit & tailMiss), "core_tail_hit_miss_exclusive")
+        DitDahE2Formal.assertActive(!tailHit | fetch.io.machine, "core_tail_hit_machine_priv")
+        DitDahE2Formal.assertActive(!tailHit | !redirect, "core_tail_hit_no_redirect_flush")
+        DitDahE2Formal.assertActive(!tailMiss | (redirect & fetch.io.redirectRequest), "core_tail_miss_redirects")
+        val prevTailChain = RegInit(false.B)
+        val prevTailHitFetch = RegInit(false.B)
+        prevTailChain := tailChain
+        prevTailHitFetch := tailHit & fetch.io.output.valid & fetch.io.output.ready
+        DitDahE2Formal.assertActive(!prevTailChain | tailPrefetchValid, "core_tail_chain_sets_prefetch")
+        DitDahE2Formal.assertActive(!prevTailHitFetch | (xValid & !xUser), "core_tail_hit_x_machine_mode")
+        if p.enableFpu then
+          DitDahE2Formal.assertActive(
+            !csr.io.fpFlagsCommit.get | (io.retire.valid & !io.retire.trap),
+            "core_fflags_only_on_non_trap_retire"
+          )
+          DitDahE2Formal.assertActive(
+            !csr.io.fpStateDirty.get | (io.retire.valid & !io.retire.trap),
+            "core_fs_dirty_only_on_non_trap_retire"
+          )
       }
       DitDahE2Formal.cover(p.enableFormalLayers) {
         DitDahE2Formal.coverActive(io.retire.valid, "core_retire_valid")
         DitDahE2Formal.coverActive(io.retire.valid & io.retire.trap, "core_retire_trap")
         DitDahE2Formal.coverActive(io.interrupt.valid, "core_interrupt_taken")
+        DitDahE2Formal.coverActive(tailChain, "core_tail_chain")
+        DitDahE2Formal.coverActive(tailHit, "core_tail_hit")
+        DitDahE2Formal.coverActive(tailMiss, "core_tail_miss")
+        DitDahE2Formal.coverActive(io.instruction.request.valid & io.instruction.request.ready, "core_inst_req_fire")
+        DitDahE2Formal.coverActive(io.data.request.valid & io.data.request.ready, "core_data_req_fire")
+        if p.enableFpu then DitDahE2Formal.coverActive(csr.io.fpFlagsCommit.get, "core_fp_flags_commit")
       }
     })

@@ -66,11 +66,26 @@ class FrozenDesignTests(unittest.TestCase):
                     path.write_text(json.dumps(manifest))
                     self.assertEqual(self.freeze()[2]["parameters"], manifest["parameters"])
         for field, value in (("multiplyBitsPerCycle", 3), ("multiplyBitsPerCycle", True),
-                             ("axiConcurrent", 1), ("branchPrediction", 1), ("unexpectedOption", True)):
+                             ("axiConcurrent", 1), ("branchPrediction", 1),
+                             ("enableFpu", 1), ("enableTcm", 1), ("enableFormalLayers", 1),
+                             ("iCacheBytes", 2048), ("iCacheBytes", True), ("unexpectedOption", True)):
             manifest["parameters"] = {"resetVector": 0, field: value}
             path.write_text(json.dumps(manifest))
             with self.subTest(field=field, value=value), self.assertRaisesRegex(AssertionError, "configuration"):
                 self.freeze()
+
+    def test_feature_and_formal_layer_option_binding(self):
+        path = self.rtl / "manifest.json"
+        manifest = json.loads(path.read_text())
+        for icache in (0, 4096, 8192):
+            manifest["parameters"] = {
+                "resetVector": 0, "enableFpu": True, "enableTcm": True,
+                "itcmBase": 0x00010000, "itcmSize": 0x00004000,
+                "dtcmBase": 0x20010000, "dtcmSize": 0x00008000,
+                "iCacheBytes": icache, "enableFormalLayers": True,
+            }
+            path.write_text(json.dumps(manifest))
+            self.assertEqual(self.freeze()[2]["parameters"], manifest["parameters"])
 
     def test_bit_configuration_binding(self):
         path = self.rtl / "manifest.json"

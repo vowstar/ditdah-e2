@@ -51,6 +51,14 @@ object DitDahE2Formal:
     given ClockEvent = posedge(summon[ClockScope].clock)
     Assert((summon[ResetScope].reset.asBool | pred).S, label)
 
+  def assertAfterReset(pred: Referable[Bool], label: String)(using
+    Arena, Context, Block, InstanceContext, ClockScope, ResetScope,
+    sourcecode.File, sourcecode.Line, sourcecode.Name.Machine
+  ): Unit =
+    val afterReset = RegInit(true.B)
+    afterReset := false.B
+    assertActive(!afterReset | pred, label)
+
   def assumeActive(pred: Referable[Bool], label: String)(using
     Arena, Context, Block, InstanceContext, ClockScope, ResetScope,
     sourcecode.File, sourcecode.Line, sourcecode.Name.Machine

@@ -126,3 +126,73 @@ object DebugSystemBus extends Generator[Parameters, UnitLayers, DebugSystemBusIO
       busyError := false.B
       when(pending) { discard := true.B }
     }
+
+    DitDahE2Formal.assume(p.enableFormalLayers) {
+      DitDahE2Formal.assumeDecoupledStable(
+        io.systemBus.response.valid, io.systemBus.response.ready,
+        io.systemBus.response.bits.data.asBits ## io.systemBus.response.bits.fault.asBits,
+        33, "sba_resp_stable"
+      )
+    }
+    DitDahE2Formal.safety(p.enableFormalLayers) {
+      val reqPayload = io.systemBus.request.bits.address.asBits ##
+        io.systemBus.request.bits.machine.asBits ##
+        io.systemBus.request.bits.write.asBits ##
+        io.systemBus.request.bits.data.asBits ##
+        io.systemBus.request.bits.mask.asBits ##
+        io.systemBus.request.bits.size.asBits ##
+        io.systemBus.request.bits.operation.asBits
+      DitDahE2Formal.assertDecoupledStable(
+        io.systemBus.request.valid, io.systemBus.request.ready,
+        reqPayload, 76, "sba_req_stable"
+      )
+      DitDahE2Formal.assertAfterReset(
+        io.idle & !io.systemBus.request.valid & !io.systemBus.response.ready,
+        "sba_reset_idle"
+      )
+      DitDahE2Formal.assertActive(
+        !(io.systemBus.request.valid & io.systemBus.response.ready),
+        "sba_req_resp_exclusive"
+      )
+      DitDahE2Formal.assertActive(!issued | pending, "sba_issued_requires_pending")
+      DitDahE2Formal.assertActive(
+        !(io.idle & (io.systemBus.request.valid | io.systemBus.response.ready)),
+        "sba_idle_no_bus_activity"
+      )
+      val prevReqFire = RegInit(false.B)
+      val prevRespFire = RegInit(false.B)
+      prevReqFire := io.systemBus.request.valid & io.systemBus.request.ready
+      prevRespFire := io.systemBus.response.valid & io.systemBus.response.ready
+      DitDahE2Formal.assertActive(
+        !prevReqFire | (io.systemBus.response.ready & !io.systemBus.request.valid),
+        "sba_single_outstanding_after_req"
+      )
+      DitDahE2Formal.assertActive(
+        !prevRespFire | (io.idle & !io.systemBus.request.valid & !io.systemBus.response.ready),
+        "sba_idle_after_resp"
+      )
+      val txLane = transaction.address.asBits.bits(1, 0).asUInt
+      val txSizeLegal = transaction.size <= 2.U(2)
+      val txAligned = (transaction.size === 0.U(2)) |
+        ((transaction.size === 1.U(2)) & !transaction.address.asBits.bit(0)) |
+        ((transaction.size === 2.U(2)) & (txLane === 0.U(2)))
+      val txExpectedMask = transaction.write.?(
+        (((transaction.size === 0.U(2)).?(1.U(4), (transaction.size === 1.U(2)).?(3.U(4), 15.U(4)))) << txLane)
+          .asBits.bits(3, 0).asUInt,
+        0.U(4)
+      )
+      DitDahE2Formal.assertActive(
+        !pending | (txSizeLegal & txAligned & transaction.machine &
+          (transaction.selectDynamic("operation") === 0.U(4)) & (transaction.mask === txExpectedMask)),
+        "sba_access_width_and_alignment_legal"
+      )
+    }
+    DitDahE2Formal.cover(p.enableFormalLayers) {
+      DitDahE2Formal.coverActive(io.systemBus.request.valid & io.systemBus.request.ready, "sba_req_fire")
+      DitDahE2Formal.coverActive(io.systemBus.request.valid & io.systemBus.request.bits.write, "sba_write_req")
+      DitDahE2Formal.coverActive(io.systemBus.request.valid & !io.systemBus.request.bits.write, "sba_read_req")
+      DitDahE2Formal.coverActive(io.systemBus.response.valid & io.systemBus.response.ready, "sba_resp_fire")
+      DitDahE2Formal.coverActive(start & !supported, "sba_unsupported_size_error")
+      DitDahE2Formal.coverActive(start & supported & !aligned, "sba_unaligned_error")
+      DitDahE2Formal.coverActive(!io.active & pending, "sba_discard_on_inactive")
+    }

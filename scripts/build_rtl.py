@@ -37,9 +37,12 @@ BIT_INSTRUCTIONS = {
     "Zbs": ["bclr", "bclri", "bext", "bexti", "binv", "binvi", "bset", "bseti"],
 }
 TOPS = ["DitDahE2", "DitDahE2JtagDtm", "DitDahE2DmiBridge", "DitDahE2DebugModule", "DitDahE2Trigger",
-        "DitDahE2DebugSystemBus", "DitDahE2MemoryArbiter", "DitDahE2AxiLite", "DitDahE2Pmp"]
+        "DitDahE2DebugSystemBus", "DitDahE2MemoryArbiter", "DitDahE2AxiLite", "DitDahE2Pmp",
+        "DitDahE2TcmInterface", "DitDahE2InstructionCache", "DitDahE2Fpu", "DitDahE2FpuUnit"]
 GENERATORS = {"DitDahE2DebugModule": "DebugModule", "DitDahE2DebugSystemBus": "DebugSystemBus",
-              "DitDahE2MemoryArbiter": "MemoryArbiter", "DitDahE2AxiLite": "AxiLite", "DitDahE2Pmp": "Pmp"}
+              "DitDahE2MemoryArbiter": "MemoryArbiter", "DitDahE2AxiLite": "AxiLite", "DitDahE2Pmp": "Pmp",
+              "DitDahE2TcmInterface": "TcmInterface", "DitDahE2InstructionCache": "InstructionCache",
+              "DitDahE2Fpu": "Fpu", "DitDahE2FpuUnit": "FpuUnit"}
 
 
 def configuration(value):
@@ -242,7 +245,7 @@ def main():
                 rtl.append(path)
         if not rtl or not (work / "rtl" / f"{args.top}.sv").exists():
             raise RuntimeError("Missing generated RTL")
-        if args.top == "DitDahE2" and params.get("iCacheBytes", 0) > 0:
+        if (args.top == "DitDahE2" and params.get("iCacheBytes", 0) > 0) or args.top == "DitDahE2InstructionCache":
             rtl.append(ROOT / "ditdah_e2/src/Sram.sv")
         core = args.top == "DitDahE2"
         instructions = INSTRUCTIONS + (A_INSTRUCTIONS if params["enableA"] else []) + (M_INSTRUCTIONS if params["enableM"] else []) + (F_INSTRUCTIONS if params.get("enableFpu") else []) + (FC_INSTRUCTIONS if params.get("enableFpu") and params["enableC"] else []) + (C_INSTRUCTIONS if params["enableC"] else []) + [name for extension in bit_extensions for name in BIT_INSTRUCTIONS[extension]]

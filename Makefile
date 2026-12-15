@@ -50,7 +50,7 @@ PROGRAM_JG_ARGS ?=
 FPU_ARGS ?=
 FEATURES_ARGS ?=
 
-.PHONY: rtl platform atomic-platform syntheke-platform verify-syntheke software verify-signoff verify-fpu verify-features verify-formal verify-throughput verify-fetch-performance verify-generic verify-software verify-platform verify-router verify-axi verify-isa verify-isa-m verify-isa-c verify-isa-bit verify-isa-menvcfg verify-multiply verify-bit verify-debug verify-debug-module verify-jtag verify-debug-host verify-trigger verify-trigger-host verify-trigger-commercial verify-debug-commercial verify-debug-abstract-commercial verify-debug-formal verify-debug-latency verify-atomic verify-atomic-memory verify-atomic-formal verify-timer verify-console verify-protection verify-pmp verify-pmp-data verify-interrupts verify-compliance verify-program-buffer verify-program-host verify-program-commercial
+.PHONY: rtl platform atomic-platform syntheke-platform verify-syntheke software verify-signoff verify-fpu verify-features verify-formal verify-formal-layers verify-throughput verify-fetch-performance verify-generic verify-software verify-platform verify-router verify-axi verify-isa verify-isa-m verify-isa-c verify-isa-bit verify-isa-menvcfg verify-multiply verify-bit verify-debug verify-debug-module verify-jtag verify-debug-host verify-trigger verify-trigger-host verify-trigger-commercial verify-debug-commercial verify-debug-abstract-commercial verify-debug-formal verify-debug-latency verify-atomic verify-atomic-memory verify-atomic-formal verify-timer verify-console verify-protection verify-pmp verify-pmp-data verify-interrupts verify-compliance verify-program-buffer verify-program-host verify-program-commercial
 rtl:
 	python3 scripts/build_rtl.py $(if $(CONFIG),--config "$(CONFIG)")
 
@@ -300,10 +300,13 @@ verify-fpu:
 verify-features:
 	python3 test/test_ditdah_e2/verify_features.py $(FEATURES_ARGS)
 
-verify-signoff: rtl verify-axi verify-axi-ordering verify-jtag verify-debug-host verify-program-buffer verify-program-host verify-debug-module verify-sba verify-local-memory verify-local-platform verify-features verify-fpu
+verify-signoff: rtl verify-axi verify-axi-ordering verify-jtag verify-debug-host verify-program-buffer verify-program-host verify-debug-module verify-sba verify-local-memory verify-local-platform verify-features verify-fpu verify-formal-layers
 	python3 test/test_ditdah_e2/verify.py --rvfi
 	python3 formal/core/formal.py
 	python3 formal/core/core_formal.py
+
+verify-formal-layers:
+	python3 formal/formal_layers_sby.py --output result/formal-layers
 
 .PHONY: verify-retirement verify-rvfi verify-sail
 verify-retirement: rtl

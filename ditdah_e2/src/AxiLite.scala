@@ -116,6 +116,52 @@ object AxiLite extends Generator[Parameters, UnitLayers, AxiLiteIO, UnitProbe]:
             results(i).fault := true.B
           }
         }
+      DitDahE2Formal.safety(p.enableFormalLayers) {
+        val sAwOut = RegInit(false.B)
+        val sWOut = RegInit(false.B)
+        val qCount = RegInit(0.U(2))
+        val qHead = RegInit(false.B)
+        val qSecond = RegInit(false.B)
+        when(io.axi.aw.fire) { sAwOut := true.B }
+        when(io.axi.w.fire) { sWOut := true.B }
+        when(io.axi.b.fire) { sAwOut := false.B; sWOut := false.B }
+        val arOwner = !io.axi.ar.bits.prot.asBits.bit(2)
+        when(io.axi.ar.fire & !io.axi.r.fire) {
+          when(qCount === 0.U(2)) { qHead := arOwner }
+          when(qCount === 1.U(2)) { qSecond := arOwner }
+          qCount := (qCount + 1.U(2)).asBits.bits(1, 0).asUInt
+        }
+        when(!io.axi.ar.fire & io.axi.r.fire) {
+          qHead := qSecond
+          qCount := (qCount - 1.U(2)).asBits.bits(1, 0).asUInt
+        }
+        when(io.axi.ar.fire & io.axi.r.fire) {
+          when(qCount === 1.U(2)) { qHead := arOwner }
+          when(qCount === 2.U(2)) { qHead := qSecond; qSecond := arOwner }
+        }
+        val rtlReadCount = (readOutstanding(0).?(1.U(2), 0.U(2)) + readOutstanding(1).?(1.U(2), 0.U(2))).asBits.bits(1, 0).asUInt
+        DitDahE2Formal.assertActive(!readLocked | readOwner.?(readPending(1), readPending(0)), "axi_concurrent_read_lock_valid")
+        DitDahE2Formal.assertActive(!writeBusy | writeOwner.?(writePending(1), writePending(0)), "axi_concurrent_write_owner_valid")
+        DitDahE2Formal.assertActive(writeBusy | (!awSent & !wSent), "axi_concurrent_idle_clears_aw_w_sent")
+        DitDahE2Formal.assertActive(sAwOut === (writeBusy & awSent), "axi_concurrent_aw_state_sync")
+        DitDahE2Formal.assertActive(sWOut === (writeBusy & wSent), "axi_concurrent_w_state_sync")
+        DitDahE2Formal.assertActive(qCount === rtlReadCount, "axi_concurrent_read_count_sync")
+        DitDahE2Formal.assertActive(!(qCount === 1.U(2)) | (qHead === readOutstanding(1)), "axi_concurrent_read_head_sync")
+        DitDahE2Formal.assertActive(
+          !(qCount === 2.U(2)) | ((qHead === firstReadData) & (qSecond === !firstReadData)),
+          "axi_concurrent_read_pair_sync"
+        )
+        DitDahE2Formal.assertActive(!(sAwOut & io.axi.aw.valid), "axi_single_outstanding_aw")
+        DitDahE2Formal.assertActive(!(sWOut & io.axi.w.valid), "axi_single_outstanding_w")
+        DitDahE2Formal.assertActive(!io.axi.b.ready | (sAwOut & sWOut), "axi_b_ready_requires_aw_w")
+        DitDahE2Formal.assertActive(qCount <= 2.U(2), "axi_concurrent_read_count_bound")
+        DitDahE2Formal.assertActive(!((qCount === 2.U(2)) & io.axi.ar.valid), "axi_concurrent_max_two_reads")
+        DitDahE2Formal.assertActive(!io.axi.r.ready | (qCount =/= 0.U(2)), "axi_concurrent_r_ready_requires_ar")
+        DitDahE2Formal.assertActive(
+          !io.axi.r.fire | qHead.?(io.data.response.valid, io.instruction.response.valid),
+          "axi_concurrent_read_resp_fifo_order"
+        )
+      }
     else
       val active = RegInit(false.B)
       val done = RegInit(false.B)
@@ -188,7 +234,58 @@ object AxiLite extends Generator[Parameters, UnitLayers, AxiLiteIO, UnitProbe]:
         request :<= io.instruction.request.bits
         when(selectData) { request :<= io.data.request.bits }
       }
+      DitDahE2Formal.safety(p.enableFormalLayers) {
+        val sAwOut = RegInit(false.B)
+        val sWOut = RegInit(false.B)
+        val sReadOut = RegInit(false.B)
+        when(io.axi.aw.fire) { sAwOut := true.B }
+        when(io.axi.w.fire) { sWOut := true.B }
+        when(io.axi.b.fire) { sAwOut := false.B; sWOut := false.B }
+        when(io.axi.ar.fire) { sReadOut := true.B }
+        when(io.axi.r.fire) { sReadOut := false.B }
+        DitDahE2Formal.assertActive(sAwOut === (active & request.write & !done & awSent), "axi_serial_aw_state_sync")
+        DitDahE2Formal.assertActive(sWOut === (active & request.write & !done & wSent), "axi_serial_w_state_sync")
+        DitDahE2Formal.assertActive(sReadOut === (active & !request.write & !done & arSent), "axi_serial_ar_state_sync")
+        DitDahE2Formal.assertActive(!(sAwOut & io.axi.aw.valid), "axi_single_outstanding_aw")
+        DitDahE2Formal.assertActive(!(sWOut & io.axi.w.valid), "axi_single_outstanding_w")
+        DitDahE2Formal.assertActive(!io.axi.b.ready | (sAwOut & sWOut), "axi_b_ready_requires_aw_w")
+        DitDahE2Formal.assertActive(
+          !(sReadOut & (io.axi.ar.valid | io.axi.aw.valid | io.axi.w.valid)),
+          "axi_serial_single_outstanding_read"
+        )
+        DitDahE2Formal.assertActive(!((sAwOut | sWOut) & io.axi.ar.valid), "axi_serial_no_concurrent_read_write")
+        DitDahE2Formal.assertActive(!io.axi.r.ready | sReadOut, "axi_serial_r_ready_requires_ar")
+        DitDahE2Formal.assertActive(
+          !(io.instruction.response.valid & io.data.response.valid),
+          "axi_serial_resp_exclusive"
+        )
+      }
+    DitDahE2Formal.assume(p.enableFormalLayers) {
+      DitDahE2Formal.assumeDecoupledStable(
+        io.axi.b.valid, io.axi.b.ready, io.axi.b.bits.resp.asBits, 2, "axi_b_stable"
+      )
+      DitDahE2Formal.assumeDecoupledStable(
+        io.axi.r.valid, io.axi.r.ready,
+        io.axi.r.bits.data.asBits ## io.axi.r.bits.resp.asBits, 34, "axi_r_stable"
+      )
+      val fAwDone = RegInit(false.B)
+      val fWDone = RegInit(false.B)
+      val fReadCount = RegInit(0.U(2))
+      when(io.axi.aw.fire) { fAwDone := true.B }
+      when(io.axi.w.fire) { fWDone := true.B }
+      when(io.axi.b.fire) { fAwDone := false.B; fWDone := false.B }
+      when(io.axi.ar.fire & !io.axi.r.fire) { fReadCount := (fReadCount + 1.U(2)).asBits.bits(1, 0).asUInt }
+      when(!io.axi.ar.fire & io.axi.r.fire) { fReadCount := (fReadCount - 1.U(2)).asBits.bits(1, 0).asUInt }
+      DitDahE2Formal.assumeActive(!io.axi.b.valid | (fAwDone & fWDone), "axi_b_no_unsolicited")
+      DitDahE2Formal.assumeActive(!io.axi.r.valid | (fReadCount =/= 0.U(2)), "axi_r_no_unsolicited")
+    }
     DitDahE2Formal.safety(p.enableFormalLayers) {
+      DitDahE2Formal.assertAfterReset(
+        !io.axi.aw.valid & !io.axi.w.valid & !io.axi.ar.valid &
+          !io.axi.b.ready & !io.axi.r.ready &
+          !io.instruction.response.valid & !io.data.response.valid,
+        "axi_reset_valids_low"
+      )
       DitDahE2Formal.assertDecoupledStable(
         io.axi.aw.valid, io.axi.aw.ready,
         io.axi.aw.bits.addr.asBits ## io.axi.aw.bits.prot.asBits, 35, "axi_aw_stable"
@@ -200,6 +297,16 @@ object AxiLite extends Generator[Parameters, UnitLayers, AxiLiteIO, UnitProbe]:
       DitDahE2Formal.assertDecoupledStable(
         io.axi.ar.valid, io.axi.ar.ready,
         io.axi.ar.bits.addr.asBits ## io.axi.ar.bits.prot.asBits, 35, "axi_ar_stable"
+      )
+      DitDahE2Formal.assertDecoupledStable(
+        io.instruction.response.valid, io.instruction.response.ready,
+        io.instruction.response.bits.data.asBits ## io.instruction.response.bits.fault.asBits,
+        33, "axi_inst_resp_stable"
+      )
+      DitDahE2Formal.assertDecoupledStable(
+        io.data.response.valid, io.data.response.ready,
+        io.data.response.bits.data.asBits ## io.data.response.bits.fault.asBits,
+        33, "axi_data_resp_stable"
       )
       DitDahE2Formal.assertActive(!io.axi.aw.valid | (io.axi.aw.bits.addr.asBits.bits(1, 0) === 0.B(2)), "axi_aw_word_aligned")
       DitDahE2Formal.assertActive(!io.axi.ar.valid | (io.axi.ar.bits.addr.asBits.bits(1, 0) === 0.B(2)), "axi_ar_word_aligned")

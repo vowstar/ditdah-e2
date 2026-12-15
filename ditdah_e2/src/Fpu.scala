@@ -638,6 +638,55 @@ object Fpu extends Generator[Parameters, UnitLayers, FpuIO, UnitProbe]:
       state := stIdle
     }
 
+    DitDahE2Formal.assume(p.enableFormalLayers) {
+      DitDahE2Formal.assumeActive(!io.request.valid | (io.request.bits.op <= 23.U(5)), "fpu_req_op_legal")
+      DitDahE2Formal.assumeActive(!io.request.valid | (io.request.bits.rm <= 4.U(3)), "fpu_req_rm_legal")
+    }
+    DitDahE2Formal.safety(p.enableFormalLayers) {
+      DitDahE2Formal.assertActive(state <= stDone, "fpu_state_legal")
+      DitDahE2Formal.assertAfterReset(io.request.ready & !io.response.valid, "fpu_reset_idle")
+      DitDahE2Formal.assertActive(!(io.request.ready & io.response.valid), "fpu_ready_valid_exclusive")
+      val prevCancel = RegInit(false.B)
+      val prevRespFire = RegInit(false.B)
+      prevCancel := io.cancel
+      prevRespFire := io.response.valid & io.response.ready
+      DitDahE2Formal.assertActive(!prevCancel | (io.request.ready & !io.response.valid), "fpu_cancel_clears_state")
+      DitDahE2Formal.assertActive(!prevRespFire | (io.request.ready & !io.response.valid), "fpu_resp_fire_returns_idle")
+      val respHeld = RegInit(false.B)
+      val heldData = Reg(UInt(32))
+      val heldFlags = Reg(UInt(5))
+      respHeld := io.response.valid & !io.response.ready & !io.cancel
+      when(io.response.valid & !io.response.ready & !io.cancel) {
+        heldData := io.response.bits.data
+        heldFlags := io.response.bits.flags
+      }
+      DitDahE2Formal.assertActive(
+        !respHeld | (io.response.valid & (io.response.bits.data === heldData) & (io.response.bits.flags === heldFlags)),
+        "fpu_resp_stable_unless_cancel"
+      )
+      val prevExactNoFlag = RegInit(false.B)
+      val prevCmpMinMax = RegInit(false.B)
+      prevExactNoFlag := io.request.valid & io.request.ready & !io.cancel &
+        (isFsgnj | isFsgnjn | isFsgnjx | isFclass | isFmvxw | isFmvwx)
+      prevCmpMinMax := io.request.valid & io.request.ready & !io.cancel &
+        (isFmin | isFmax | isFeq | isFlt | isFle)
+      DitDahE2Formal.assertActive(
+        !prevExactNoFlag | (io.response.valid & (io.response.bits.flags === 0.U(5))),
+        "fpu_exact_ops_zero_flags"
+      )
+      DitDahE2Formal.assertActive(
+        !prevCmpMinMax | (io.response.valid & (io.response.bits.flags.asBits.bits(3, 0) === 0.B(4))),
+        "fpu_cmp_minmax_only_nv_flag"
+      )
+    }
+    DitDahE2Formal.cover(p.enableFormalLayers) {
+      DitDahE2Formal.coverActive(io.request.valid & io.request.ready, "fpu_req_fire")
+      DitDahE2Formal.coverActive(io.response.valid & io.response.ready, "fpu_resp_fire")
+      DitDahE2Formal.coverActive(io.cancel & !io.request.ready, "fpu_cancel_busy")
+      DitDahE2Formal.coverActive(io.cancel & io.response.valid, "fpu_cancel_done")
+      DitDahE2Formal.coverActive(io.response.valid & (io.response.bits.flags =/= 0.U(5)), "fpu_nonzero_flags")
+    }
+
 class FpuUnitIO(p: Parameters) extends HWBundle(p):
   val clock = Flipped(Clock())
   val reset = Flipped(Reset())
@@ -814,3 +863,43 @@ object FpuUnit extends Generator[Parameters, UnitLayers, FpuUnitIO, UnitProbe]:
     io.fpuReady := fpuPending & fpu.io.response.valid
     io.fpuValue := fpu.io.response.bits.data
     io.fpuFlags := fpu.io.response.bits.flags
+
+    DitDahE2Formal.safety(p.enableFormalLayers) {
+      // mstatus.FS == 0 (!fpEnabled) completely gates decode, writeback, and FPU dispatch.
+      DitDahE2Formal.assertActive(
+        io.fpEnabled | (!io.fpLegal & !io.isFlw & !io.isFsw & !io.isFpuExec &
+          !io.fpWritesRd & !io.fpWritesIntRd & !io.fpUsesIntRs1 &
+          !fpu.io.request.valid & !fpu.io.response.ready),
+        "fpu_unit_fs_off_gated"
+      )
+      DitDahE2Formal.assertActive(!(fpUsesRm & (effRm > 4.U(3))) | !io.fpLegal, "fpu_unit_illegal_rm_rejected")
+      DitDahE2Formal.assertAfterReset(!fpuPending & !io.fpuReady, "fpu_unit_reset_idle")
+      val prevCancel = RegInit(false.B)
+      val prevFinished = RegInit(false.B)
+      prevCancel := io.cancel
+      prevFinished := finished
+      DitDahE2Formal.assertActive(!prevCancel | (!fpuPending & !io.fpuReady), "fpu_unit_cancel_no_stale_ready")
+      DitDahE2Formal.assertActive(!prevFinished | (!fpuPending & !io.fpuReady), "fpu_unit_finish_clears_pending")
+      DitDahE2Formal.assertActive(fpuPending === !fpu.io.request.ready, "fpu_unit_pending_lockstep")
+      DitDahE2Formal.assertActive(!(fpuPending & fpu.io.request.valid), "fpu_unit_no_overlap_start")
+      DitDahE2Formal.assertActive(!io.fpuReady | (fpuPending & fpu.io.response.valid), "fpu_unit_ready_requires_pending_valid")
+      DitDahE2Formal.assertActive(
+        !fpu.io.request.valid | (io.fpEnabled & io.fpLegal & !io.fpLoadUse),
+        "fpu_unit_start_requires_legal_no_hazard"
+      )
+      DitDahE2Formal.assertActive(
+        !fpu.io.request.valid | (fpu.io.request.bits.op <= 23.U(5)),
+        "fpu_unit_dispatches_legal_op"
+      )
+      DitDahE2Formal.assertActive(
+        !fpu.io.request.valid | (fpu.io.request.bits.rm <= 4.U(3)),
+        "fpu_unit_dispatches_legal_rm"
+      )
+    }
+    DitDahE2Formal.cover(p.enableFormalLayers) {
+      DitDahE2Formal.coverActive(!io.fpEnabled & (isFlw | isFsw | isFpuExec), "fpu_unit_fs_off_blocks_fp")
+      DitDahE2Formal.coverActive(started, "fpu_unit_exec_start")
+      DitDahE2Formal.coverActive(finished, "fpu_unit_exec_finish")
+      DitDahE2Formal.coverActive(io.cancel & fpuPending, "fpu_unit_cancel_pending")
+      DitDahE2Formal.coverActive(io.fpLoadUse, "fpu_unit_fp_load_use")
+    }

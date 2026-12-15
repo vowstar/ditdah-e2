@@ -114,6 +114,7 @@ object TcmInterface extends Generator[Parameters, UnitLayers, TcmInterfaceIO, Un
     // Classify incoming requests per master.
     // Atomic operations (operation != 0) targeting private TCM ranges return a deterministic
     // local access fault rather than bypassing TCM onto the external bus.
+    val inTcmVec = Seq.fill(n)(Wire(Bool()))
     val wantItcm = Seq.fill(n)(Wire(Bool()))
     val wantDtcm = Seq.fill(n)(Wire(Bool()))
     val wantFault = Seq.fill(n)(Wire(Bool()))
@@ -124,6 +125,7 @@ object TcmInterface extends Generator[Parameters, UnitLayers, TcmInterfaceIO, Un
       val inI = if p.itcmSize > 0 then hitRegion(core.request.bits.address, p.itcmBase, p.itcmSize) else false.B
       val inD = if p.dtcmSize > 0 then hitRegion(core.request.bits.address, p.dtcmBase, p.dtcmSize) else false.B
       val inTcm = inI | inD
+      inTcmVec(i) := inTcm
       val eligible = capacity(i) & core.request.valid
       wantItcm(i) := eligible & ordinary & inI
       wantDtcm(i) := eligible & ordinary & inD
@@ -215,3 +217,168 @@ object TcmInterface extends Generator[Parameters, UnitLayers, TcmInterfaceIO, Un
         writeReq(i) := core.request.bits.write & !faultFire
         heldValid(i) := false.B
       }
+
+    DitDahE2Formal.assume(p.enableFormalLayers) {
+      for i <- 0 until n do
+        val coreReqPayload = cores(i).request.bits.address.asBits ##
+          cores(i).request.bits.machine.asBits ##
+          cores(i).request.bits.write.asBits ##
+          cores(i).request.bits.data.asBits ##
+          cores(i).request.bits.mask.asBits ##
+          cores(i).request.bits.size.asBits ##
+          cores(i).request.bits.operation.asBits
+        DitDahE2Formal.assumeDecoupledStable(
+          cores(i).request.valid, cores(i).request.ready, coreReqPayload, 76, s"tcm_core_req_stable_$i"
+        )
+        DitDahE2Formal.assumeDecoupledStable(
+          exts(i).response.valid, exts(i).response.ready,
+          exts(i).response.bits.data.asBits ## exts(i).response.bits.fault.asBits,
+          33, s"tcm_ext_resp_stable_$i"
+        )
+    }
+
+    DitDahE2Formal.safety(p.enableFormalLayers) {
+      // Cross-access arbitration mutual exclusion per TCM bank.
+      if p.itcmSize > 0 then
+        DitDahE2Formal.assertActive(!(grantItcm(0) & grantItcm(1)), "tcm_itcm_mutex_inst_data")
+        if p.enableSba then
+          DitDahE2Formal.assertActive(!(grantItcm(0) & grantItcm(2)), "tcm_itcm_mutex_inst_sba")
+          DitDahE2Formal.assertActive(!(grantItcm(1) & grantItcm(2)), "tcm_itcm_mutex_data_sba")
+        val tcm = io.itcm.get
+        DitDahE2Formal.assertActive(!tcm.enable | (tcm.address.asBits.bits(1, 0) === 0.B(2)), "tcm_itcm_addr_aligned")
+        DitDahE2Formal.assertActive(!(tcm.enable & !tcm.write) | (tcm.writeMask === 0.U(4)), "tcm_itcm_read_zero_mask")
+
+      if p.dtcmSize > 0 then
+        DitDahE2Formal.assertActive(!(grantDtcm(0) & grantDtcm(1)), "tcm_dtcm_mutex_inst_data")
+        if p.enableSba then
+          DitDahE2Formal.assertActive(!(grantDtcm(0) & grantDtcm(2)), "tcm_dtcm_mutex_inst_sba")
+          DitDahE2Formal.assertActive(!(grantDtcm(1) & grantDtcm(2)), "tcm_dtcm_mutex_data_sba")
+        val tcm = io.dtcm.get
+        DitDahE2Formal.assertActive(!tcm.enable | (tcm.address.asBits.bits(1, 0) === 0.B(2)), "tcm_dtcm_addr_aligned")
+        DitDahE2Formal.assertActive(!(tcm.enable & !tcm.write) | (tcm.writeMask === 0.U(4)), "tcm_dtcm_read_zero_mask")
+
+      // Per-master destination mutual exclusion, atomic fault isolation, zero-wait TCM, and skid integrity.
+      for i <- 0 until n do
+        val core = cores(i)
+        val ext = exts(i)
+        val isExt = dest(i) === 0.U(2)
+        DitDahE2Formal.assertActive(!(grantItcm(i) & grantDtcm(i)), s"tcm_dest_mutex_itcm_dtcm_$i")
+        DitDahE2Formal.assertActive(!((grantItcm(i) | grantDtcm(i)) & wantExt(i)), s"tcm_dest_mutex_tcm_ext_$i")
+        DitDahE2Formal.assertActive(!((grantItcm(i) | grantDtcm(i) | wantExt(i)) & wantFault(i)), s"tcm_dest_mutex_fault_$i")
+        // Local TCM addresses (including atomics) never leak onto external buses.
+        DitDahE2Formal.assertActive(!ext.request.valid | !inTcmVec(i), s"tcm_no_ext_leak_$i")
+        val extReqPayload = ext.request.bits.address.asBits ##
+          ext.request.bits.machine.asBits ##
+          ext.request.bits.write.asBits ##
+          ext.request.bits.data.asBits ##
+          ext.request.bits.mask.asBits ##
+          ext.request.bits.size.asBits ##
+          ext.request.bits.operation.asBits
+        DitDahE2Formal.assertDecoupledStable(
+          ext.request.valid, ext.request.ready, extReqPayload, 76, s"tcm_ext_req_stable_$i"
+        )
+        DitDahE2Formal.assertDecoupledStable(
+          core.response.valid, core.response.ready,
+          core.response.bits.data.asBits ## core.response.bits.fault.asBits,
+          33, s"tcm_core_resp_stable_$i"
+        )
+        DitDahE2Formal.assertAfterReset(!active(i) & !heldValid(i) & !core.response.valid, s"tcm_reset_idle_$i")
+        // Skid buffer integrity.
+        DitDahE2Formal.assertActive(
+          !heldValid(i) | (active(i) & !isExt & core.response.valid &
+            (core.response.bits.data === heldData(i)) & (core.response.bits.fault === heldFault(i))),
+          s"tcm_skid_integrity_$i"
+        )
+        // Zero-wait TCM and local atomic fault response on the immediately following cycle.
+        val prevLocalGrant = RegInit(false.B)
+        val prevLocalFault = RegInit(false.B)
+        prevLocalGrant := grantItcm(i) | grantDtcm(i) | wantFault(i)
+        prevLocalFault := wantFault(i)
+        DitDahE2Formal.assertActive(!prevLocalGrant | core.response.valid, s"tcm_zero_wait_resp_$i")
+        DitDahE2Formal.assertActive(!prevLocalFault | (core.response.valid & core.response.bits.fault), s"tcm_atomic_local_fault_$i")
+
+      // Fairness bounds: <= 1 cycle wait for 2-way contention, <= 3 cycles under full 3-way contention.
+      if p.itcmSize > 0 then
+        val crossWantI = wantItcm(1) | (if p.enableSba then wantItcm(2) else false.B)
+        val crossGrantI = grantItcm(1) | (if p.enableSba then grantItcm(2) else false.B)
+        val prevInstWaitI = RegInit(false.B)
+        val prevCrossWaitI = RegInit(false.B)
+        prevInstWaitI := wantItcm(0) & !grantItcm(0)
+        prevCrossWaitI := crossWantI & !crossGrantI
+        DitDahE2Formal.assertActive(!(prevInstWaitI & wantItcm(0)) | grantItcm(0), "tcm_itcm_inst_fairness_1cyc")
+        DitDahE2Formal.assertActive(!(prevCrossWaitI & crossWantI) | crossGrantI, "tcm_itcm_cross_fairness_1cyc")
+        if p.enableSba then
+          val prevSbaLostDataI = RegInit(false.B)
+          val prevSbaLostInstI = RegInit(false.B)
+          prevSbaLostDataI := wantItcm(2) & grantItcm(1)
+          prevSbaLostInstI := wantItcm(2) & !wantItcm(1) & grantItcm(0)
+          DitDahE2Formal.assertActive(
+            !(prevSbaLostDataI & wantItcm(2) & !wantItcm(0)) | grantItcm(2),
+            "tcm_itcm_sba_vs_data_1cyc"
+          )
+          DitDahE2Formal.assertActive(
+            !(prevSbaLostInstI & wantItcm(2) & !wantItcm(1)) | grantItcm(2),
+            "tcm_itcm_sba_vs_inst_1cyc"
+          )
+          val sbaWaitI = RegInit(0.U(2))
+          when(wantItcm(2) & !grantItcm(2)) {
+            sbaWaitI := (sbaWaitI + 1.U(2)).asBits.bits(1, 0).asUInt
+          }.otherwise {
+            sbaWaitI := 0.U(2)
+          }
+          DitDahE2Formal.assertActive(!(sbaWaitI >= 1.U(2)) | (itcmPreferCross | itcmCrossPreferSba.get), "tcm_itcm_sba_wait1_inv")
+          DitDahE2Formal.assertActive(!(sbaWaitI >= 2.U(2)) | itcmCrossPreferSba.get, "tcm_itcm_sba_wait2_inv")
+          DitDahE2Formal.assertActive(!(sbaWaitI === 3.U(2)) | (itcmPreferCross & itcmCrossPreferSba.get), "tcm_itcm_sba_wait3_inv")
+          DitDahE2Formal.assertActive(!((sbaWaitI === 3.U(2)) & wantItcm(2)) | grantItcm(2), "tcm_itcm_sba_bounded_wait")
+
+      if p.dtcmSize > 0 then
+        val crossWantD = wantDtcm(0) | (if p.enableSba then wantDtcm(2) else false.B)
+        val crossGrantD = grantDtcm(0) | (if p.enableSba then grantDtcm(2) else false.B)
+        val prevDataWaitD = RegInit(false.B)
+        val prevCrossWaitD = RegInit(false.B)
+        prevDataWaitD := wantDtcm(1) & !grantDtcm(1)
+        prevCrossWaitD := crossWantD & !crossGrantD
+        DitDahE2Formal.assertActive(!(prevDataWaitD & wantDtcm(1)) | grantDtcm(1), "tcm_dtcm_data_fairness_1cyc")
+        DitDahE2Formal.assertActive(!(prevCrossWaitD & crossWantD) | crossGrantD, "tcm_dtcm_cross_fairness_1cyc")
+        if p.enableSba then
+          val prevSbaLostInstD = RegInit(false.B)
+          val prevSbaLostDataD = RegInit(false.B)
+          prevSbaLostInstD := wantDtcm(2) & grantDtcm(0)
+          prevSbaLostDataD := wantDtcm(2) & !wantDtcm(0) & grantDtcm(1)
+          DitDahE2Formal.assertActive(
+            !(prevSbaLostInstD & wantDtcm(2) & !wantDtcm(1)) | grantDtcm(2),
+            "tcm_dtcm_sba_vs_inst_1cyc"
+          )
+          DitDahE2Formal.assertActive(
+            !(prevSbaLostDataD & wantDtcm(2) & !wantDtcm(0)) | grantDtcm(2),
+            "tcm_dtcm_sba_vs_data_1cyc"
+          )
+          val sbaWaitD = RegInit(0.U(2))
+          when(wantDtcm(2) & !grantDtcm(2)) {
+            sbaWaitD := (sbaWaitD + 1.U(2)).asBits.bits(1, 0).asUInt
+          }.otherwise {
+            sbaWaitD := 0.U(2)
+          }
+          DitDahE2Formal.assertActive(!(sbaWaitD >= 1.U(2)) | (dtcmPreferCross | dtcmCrossPreferSba.get), "tcm_dtcm_sba_wait1_inv")
+          DitDahE2Formal.assertActive(!(sbaWaitD >= 2.U(2)) | dtcmCrossPreferSba.get, "tcm_dtcm_sba_wait2_inv")
+          DitDahE2Formal.assertActive(!(sbaWaitD === 3.U(2)) | (dtcmPreferCross & dtcmCrossPreferSba.get), "tcm_dtcm_sba_wait3_inv")
+          DitDahE2Formal.assertActive(!((sbaWaitD === 3.U(2)) & wantDtcm(2)) | grantDtcm(2), "tcm_dtcm_sba_bounded_wait")
+    }
+
+    DitDahE2Formal.cover(p.enableFormalLayers) {
+      if p.itcmSize > 0 then
+        DitDahE2Formal.coverActive(grantItcm(0), "tcm_itcm_inst_grant")
+        DitDahE2Formal.coverActive(grantItcm(1), "tcm_itcm_data_cross_grant")
+        DitDahE2Formal.coverActive(wantItcm(0) & wantItcm(1), "tcm_itcm_contention")
+        if p.enableSba then DitDahE2Formal.coverActive(grantItcm(2), "tcm_itcm_sba_grant")
+      if p.dtcmSize > 0 then
+        DitDahE2Formal.coverActive(grantDtcm(1), "tcm_dtcm_data_grant")
+        DitDahE2Formal.coverActive(grantDtcm(0), "tcm_dtcm_inst_cross_grant")
+        DitDahE2Formal.coverActive(wantDtcm(0) & wantDtcm(1), "tcm_dtcm_contention")
+        if p.enableSba then DitDahE2Formal.coverActive(grantDtcm(2), "tcm_dtcm_sba_grant")
+      DitDahE2Formal.coverActive(wantFault(1), "tcm_data_atomic_local_fault")
+      DitDahE2Formal.coverActive(heldValid(0), "tcm_inst_skid_held")
+      DitDahE2Formal.coverActive(heldValid(1), "tcm_data_skid_held")
+      DitDahE2Formal.coverActive(exts(0).request.valid & exts(0).request.ready, "tcm_inst_ext_bypass")
+      DitDahE2Formal.coverActive(exts(1).request.valid & exts(1).request.ready, "tcm_data_ext_bypass")
+    }

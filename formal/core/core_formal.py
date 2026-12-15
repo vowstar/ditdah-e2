@@ -44,7 +44,11 @@ def freeze_design(rtl, root, wrapper, runner):
     manifest_bytes = (rtl / "manifest.json").read_bytes()
     manifest = json.loads(manifest_bytes)
     parameters = manifest["parameters"]
-    assert (isinstance(parameters, dict) and not parameters.keys() - {"resetVector", "enableM", "enableC", "protectedMode", "enableDebug", "enableA", "enableZba", "enableZbb", "enableZbs", "multiplyBitsPerCycle", "axiConcurrent", "branchPrediction"}
+    assert (isinstance(parameters, dict) and not parameters.keys() - {
+                "resetVector", "enableM", "enableC", "protectedMode", "enableDebug", "enableA",
+                "enableZba", "enableZbb", "enableZbs", "multiplyBitsPerCycle", "axiConcurrent",
+                "branchPrediction", "enableFpu", "enableTcm", "itcmBase", "itcmSize",
+                "dtcmBase", "dtcmSize", "iCacheBytes", "enableFormalLayers"}
             and type(parameters.get("resetVector")) is int and parameters["resetVector"] == 0
             and type(parameters.get("multiplyBitsPerCycle", 2)) is int
             and parameters.get("multiplyBitsPerCycle", 2) in (1, 2, 4)
@@ -55,6 +59,13 @@ def freeze_design(rtl, root, wrapper, runner):
             and type(parameters.get("protectedMode", False)) is bool
             and type(parameters.get("enableDebug", False)) is bool
             and type(parameters.get("enableA", False)) is bool
+            and type(parameters.get("enableFpu", False)) is bool
+            and type(parameters.get("enableTcm", False)) is bool
+            and type(parameters.get("enableFormalLayers", False)) is bool
+            and type(parameters.get("iCacheBytes", 0)) is int
+            and parameters.get("iCacheBytes", 0) in (0, 4096, 8192)
+            and all(type(parameters.get(key, 0)) is int and parameters.get(key, 0) >= 0
+                    for key in ("itcmBase", "itcmSize", "dtcmBase", "dtcmSize"))
             and all(type(parameters.get(key, False)) is bool for key in ("enableZba", "enableZbb", "enableZbs"))), "Unsupported formal ROM configuration"
     assert manifest["sourceHashes"] == source_hashes(root), "Stale RTL inputs"
     wrapper_key = snapshot_name(wrapper)

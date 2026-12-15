@@ -66,7 +66,8 @@ case class DitDahE2AxiLiteRouterParameter(
   memRegions: Vector[AddressRange] = Vector(
     AddressRange("rom", BigInt("00000000", 16), BigInt("00010000", 16)),
     AddressRange("sram", BigInt("20000000", 16), BigInt("00010000", 16))
-  )
+  ),
+  enableFormalLayers: Boolean = false
 ) extends Parameter derives ReadWriter:
   require(addressBits >= 12 && addressBits <= 64, s"addressBits must be in [12, 64], got $addressBits")
   require(dataBits == 32 || dataBits == 64, s"dataBits must be 32 or 64, got $dataBits")
@@ -83,7 +84,7 @@ case class DitDahE2AxiLiteRouterParameter(
   )
 
 class DitDahE2AxiLiteRouterLayers(p: DitDahE2AxiLiteRouterParameter) extends LayerInterface(p):
-  def layers = Seq.empty
+  def layers = if p.enableFormalLayers then Seq(DitDahE2LayerSchema.formalLayer) else Seq.empty
 class DitDahE2AxiLiteRouterProbe(p: DitDahE2AxiLiteRouterParameter)
     extends DVBundle[DitDahE2AxiLiteRouterParameter, DitDahE2AxiLiteRouterLayers](p)
 
@@ -236,6 +237,119 @@ object DitDahE2AxiLiteRouter
     io.cpu.r.bits.data := selRData
     io.cpu.r.bits.resp := selRResp
     when((rState === 2.U(2)) & io.cpu.r.valid & io.cpu.r.ready) { rState := 0.U(2) }
+
+    val strbW = dataW / 8
+    DitDahE2Formal.assume(p.enableFormalLayers) {
+      DitDahE2Formal.assumeDecoupledStable(
+        io.cpu.aw.valid, io.cpu.aw.ready,
+        io.cpu.aw.bits.addr.asBits ## io.cpu.aw.bits.prot.asBits, addrW + 3, "router_cpu_aw_stable"
+      )
+      DitDahE2Formal.assumeDecoupledStable(
+        io.cpu.w.valid, io.cpu.w.ready,
+        io.cpu.w.bits.data.asBits ## io.cpu.w.bits.strb.asBits, dataW + strbW, "router_cpu_w_stable"
+      )
+      DitDahE2Formal.assumeDecoupledStable(
+        io.cpu.ar.valid, io.cpu.ar.ready,
+        io.cpu.ar.bits.addr.asBits ## io.cpu.ar.bits.prot.asBits, addrW + 3, "router_cpu_ar_stable"
+      )
+      DitDahE2Formal.assumeDecoupledStable(
+        io.mem.b.valid, io.mem.b.ready, io.mem.b.bits.resp.asBits, 2, "router_mem_b_stable"
+      )
+      DitDahE2Formal.assumeDecoupledStable(
+        io.periph.b.valid, io.periph.b.ready, io.periph.b.bits.resp.asBits, 2, "router_periph_b_stable"
+      )
+      DitDahE2Formal.assumeDecoupledStable(
+        io.mem.r.valid, io.mem.r.ready,
+        io.mem.r.bits.data.asBits ## io.mem.r.bits.resp.asBits, dataW + 2, "router_mem_r_stable"
+      )
+      DitDahE2Formal.assumeDecoupledStable(
+        io.periph.r.valid, io.periph.r.ready,
+        io.periph.r.bits.data.asBits ## io.periph.r.bits.resp.asBits, dataW + 2, "router_periph_r_stable"
+      )
+    }
+
+    DitDahE2Formal.safety(p.enableFormalLayers) {
+      // One-hot slave decode and state legality.
+      DitDahE2Formal.assertActive(wState <= 2.U(2), "router_w_state_legal")
+      DitDahE2Formal.assertActive(rState <= 2.U(2), "router_r_state_legal")
+      DitDahE2Formal.assertActive(wTarget <= 2.U(2), "router_w_target_legal")
+      DitDahE2Formal.assertActive(rTarget <= 2.U(2), "router_r_target_legal")
+      DitDahE2Formal.assertActive(!(io.mem.aw.valid & io.periph.aw.valid), "router_aw_onehot")
+      DitDahE2Formal.assertActive(!(io.mem.w.valid & io.periph.w.valid), "router_w_onehot")
+      DitDahE2Formal.assertActive(!(io.mem.b.ready & io.periph.b.ready), "router_b_ready_onehot")
+      DitDahE2Formal.assertActive(!(io.mem.ar.valid & io.periph.ar.valid), "router_ar_onehot")
+      DitDahE2Formal.assertActive(!(io.mem.r.ready & io.periph.r.ready), "router_r_ready_onehot")
+      DitDahE2Formal.assertActive(!(wState === 1.U(2)) | (wTarget =/= 2.U(2)), "router_w_decerr_never_forwards")
+      DitDahE2Formal.assertActive(!(rState === 1.U(2)) | (rTarget =/= 2.U(2)), "router_r_decerr_never_forwards")
+      DitDahE2Formal.assertActive(
+        !((wState === 2.U(2)) & (wTarget === 2.U(2))) | (io.cpu.b.valid & (io.cpu.b.bits.resp === 3.U(2))),
+        "router_w_decerr_resp"
+      )
+      DitDahE2Formal.assertActive(
+        !((rState === 2.U(2)) & (rTarget === 2.U(2))) | (io.cpu.r.valid & (io.cpu.r.bits.resp === 3.U(2))),
+        "router_r_decerr_resp"
+      )
+
+      // Address range legality on forwarded channels (inductive over state/target).
+      val wInMem = p.memRegions.foldLeft[Referable[Bool]](false.B)((acc, r) => acc | inRange(wAwReg.addr, r))
+      val wInPeriph = inRange(wAwReg.addr, p.periphRegion)
+      val rInMem = p.memRegions.foldLeft[Referable[Bool]](false.B)((acc, r) => acc | inRange(rArReg.addr, r))
+      val rInPeriph = inRange(rArReg.addr, p.periphRegion)
+      DitDahE2Formal.assertActive(!((wState === 1.U(2)) & (wTarget === 0.U(2))) | wInMem, "router_mem_aw_in_range")
+      DitDahE2Formal.assertActive(!((wState === 1.U(2)) & (wTarget === 1.U(2))) | wInPeriph, "router_periph_aw_in_range")
+      DitDahE2Formal.assertActive(!((rState === 1.U(2)) & (rTarget === 0.U(2))) | rInMem, "router_mem_ar_in_range")
+      DitDahE2Formal.assertActive(!((rState === 1.U(2)) & (rTarget === 1.U(2))) | rInPeriph, "router_periph_ar_in_range")
+
+      // Reset-low valids.
+      DitDahE2Formal.assertAfterReset(
+        !io.mem.aw.valid & !io.mem.w.valid & !io.mem.ar.valid &
+          !io.periph.aw.valid & !io.periph.w.valid & !io.periph.ar.valid &
+          !io.cpu.b.valid & !io.cpu.r.valid,
+        "router_reset_valids_low"
+      )
+
+      // AXI4-Lite channel stability across downstream master and upstream slave ports.
+      DitDahE2Formal.assertDecoupledStable(
+        io.mem.aw.valid, io.mem.aw.ready,
+        io.mem.aw.bits.addr.asBits ## io.mem.aw.bits.prot.asBits, addrW + 3, "router_mem_aw_stable"
+      )
+      DitDahE2Formal.assertDecoupledStable(
+        io.mem.w.valid, io.mem.w.ready,
+        io.mem.w.bits.data.asBits ## io.mem.w.bits.strb.asBits, dataW + strbW, "router_mem_w_stable"
+      )
+      DitDahE2Formal.assertDecoupledStable(
+        io.mem.ar.valid, io.mem.ar.ready,
+        io.mem.ar.bits.addr.asBits ## io.mem.ar.bits.prot.asBits, addrW + 3, "router_mem_ar_stable"
+      )
+      DitDahE2Formal.assertDecoupledStable(
+        io.periph.aw.valid, io.periph.aw.ready,
+        io.periph.aw.bits.addr.asBits ## io.periph.aw.bits.prot.asBits, addrW + 3, "router_periph_aw_stable"
+      )
+      DitDahE2Formal.assertDecoupledStable(
+        io.periph.w.valid, io.periph.w.ready,
+        io.periph.w.bits.data.asBits ## io.periph.w.bits.strb.asBits, dataW + strbW, "router_periph_w_stable"
+      )
+      DitDahE2Formal.assertDecoupledStable(
+        io.periph.ar.valid, io.periph.ar.ready,
+        io.periph.ar.bits.addr.asBits ## io.periph.ar.bits.prot.asBits, addrW + 3, "router_periph_ar_stable"
+      )
+      DitDahE2Formal.assertDecoupledStable(
+        io.cpu.b.valid, io.cpu.b.ready, io.cpu.b.bits.resp.asBits, 2, "router_cpu_b_stable"
+      )
+      DitDahE2Formal.assertDecoupledStable(
+        io.cpu.r.valid, io.cpu.r.ready,
+        io.cpu.r.bits.data.asBits ## io.cpu.r.bits.resp.asBits, dataW + 2, "router_cpu_r_stable"
+      )
+    }
+
+    DitDahE2Formal.cover(p.enableFormalLayers) {
+      DitDahE2Formal.coverActive(io.mem.aw.valid & io.mem.aw.ready, "router_mem_aw_fire")
+      DitDahE2Formal.coverActive(io.periph.aw.valid & io.periph.aw.ready, "router_periph_aw_fire")
+      DitDahE2Formal.coverActive((wState === 2.U(2)) & (wTarget === 2.U(2)) & io.cpu.b.valid & io.cpu.b.ready, "router_w_decerr_fire")
+      DitDahE2Formal.coverActive(io.mem.ar.valid & io.mem.ar.ready, "router_mem_ar_fire")
+      DitDahE2Formal.coverActive(io.periph.ar.valid & io.periph.ar.ready, "router_periph_ar_fire")
+      DitDahE2Formal.coverActive((rState === 2.U(2)) & (rTarget === 2.U(2)) & io.cpu.r.valid & io.cpu.r.ready, "router_r_decerr_fire")
+    }
 
 case class DitDahE2AxiLiteIrqPeriphParameter(
   addressBits: Int = 32,
@@ -730,7 +844,8 @@ object DitDahE2SynthekePlatform:
             addressBits = c.addressBits,
             dataBits = c.dataBits,
             periphRegion = pRegs.head,
-            memRegions = mRegs
+            memRegions = mRegs,
+            enableFormalLayers = cfg.platform.core.enableFormalLayers
           )
         }
         (clock = clock, reset = reset, cpu = cpuPort, mem = memPort, periph = periphPort)

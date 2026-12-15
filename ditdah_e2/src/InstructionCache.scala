@@ -197,3 +197,105 @@ object InstructionCache extends Generator[Parameters, UnitLayers, InstructionCac
       reqInvalidated := true.B
       fillInvalidated := true.B
     }
+
+    DitDahE2Formal.assume(p.enableFormalLayers) {
+      val coreReqPayload = io.core.request.bits.address.asBits ##
+        io.core.request.bits.machine.asBits ##
+        io.core.request.bits.write.asBits ##
+        io.core.request.bits.data.asBits ##
+        io.core.request.bits.mask.asBits ##
+        io.core.request.bits.size.asBits ##
+        io.core.request.bits.operation.asBits
+      DitDahE2Formal.assumeDecoupledStable(
+        io.core.request.valid, io.core.request.ready, coreReqPayload, 76, "icache_core_req_stable"
+      )
+      DitDahE2Formal.assumeDecoupledStable(
+        io.memory.response.valid, io.memory.response.ready,
+        io.memory.response.bits.data.asBits ## io.memory.response.bits.fault.asBits,
+        33, "icache_mem_resp_stable"
+      )
+    }
+
+    DitDahE2Formal.safety(p.enableFormalLayers) {
+      DitDahE2Formal.assertActive(state <= stResp, "icache_state_legal")
+      DitDahE2Formal.assertAfterReset(
+        (state === stIdle) & !io.memory.request.valid & !io.core.response.valid,
+        "icache_reset_idle"
+      )
+      // Downstream memory and core response handshake stability.
+      val memReqPayload = io.memory.request.bits.address.asBits ##
+        io.memory.request.bits.machine.asBits ##
+        io.memory.request.bits.write.asBits ##
+        io.memory.request.bits.data.asBits ##
+        io.memory.request.bits.mask.asBits ##
+        io.memory.request.bits.size.asBits ##
+        io.memory.request.bits.operation.asBits
+      DitDahE2Formal.assertDecoupledStable(
+        io.memory.request.valid, io.memory.request.ready, memReqPayload, 76, "icache_mem_req_stable"
+      )
+      DitDahE2Formal.assertDecoupledStable(
+        io.core.response.valid, io.core.response.ready,
+        io.core.response.bits.data.asBits ## io.core.response.bits.fault.asBits,
+        33, "icache_core_resp_stable"
+      )
+      DitDahE2Formal.assertActive(
+        !io.memory.request.valid | (!io.memory.request.bits.write &
+          (io.memory.request.bits.size === 2.U(2)) &
+          (io.memory.request.bits.operation === 0.U(4)) &
+          (io.memory.request.bits.address.asBits.bits(1, 0) === 0.B(2))),
+        "icache_mem_req_protocol"
+      )
+      // Never read and write SRAM arrays on the same cycle.
+      DitDahE2Formal.assertActive(!(dataSram.io.readEnable & (dataSram.io.writeMask =/= 0.U(1))), "icache_data_sram_no_rw_clash")
+      DitDahE2Formal.assertActive(!(tagSram.io.readEnable & (tagSram.io.writeMask =/= 0.U(1))), "icache_tag_sram_no_rw_clash")
+
+      // 16B uniform PMP fill guard: !lineFillAllowed forces single-word non-allocating fetch.
+      val prevMiss = RegInit(false.B)
+      val prevMissLineAllowed = RegInit(true.B)
+      val prevMissWordOff = RegInit(0.U(2))
+      val prevMissIdx = RegInit(0.U(indexBits))
+      prevMiss := (state === stLookup) & !lookupHit
+      prevMissLineAllowed := reqLineAllowed
+      prevMissWordOff := reqWordOff
+      prevMissIdx := reqIdx
+      DitDahE2Formal.assertActive(
+        !(prevMiss & !prevMissLineAllowed) |
+          ((state === stFillReq) & fillSingle & (fillWord === prevMissWordOff)),
+        "icache_pmp_nonuniform_single_word_bypass"
+      )
+      DitDahE2Formal.assertActive(!fillSingle | (!writeDataEn & !writeTagEn), "icache_single_word_non_allocating")
+      val prevSingleResp = RegInit(false.B)
+      prevSingleResp := memRespFire & fillSingle
+      DitDahE2Formal.assertActive(!prevSingleResp | (state === stResp), "icache_single_word_one_beat_only")
+
+      // Valid-clear on allocating miss before fill begins and throughout in-flight fill.
+      val victimValid = Wire(Bool())
+      victimValid := false.B
+      for i <- 0 until numSets do
+        when(prevMissIdx === i.U(indexBits)) { victimValid := validBits(i) }
+      DitDahE2Formal.assertActive(!(prevMiss & prevMissLineAllowed) | !victimValid, "icache_alloc_miss_clears_victim_valid")
+      val fillSetValid = Wire(Bool())
+      fillSetValid := false.B
+      for i <- 0 until numSets do
+        when(reqIdx === i.U(indexBits)) { fillSetValid := validBits(i) }
+      DitDahE2Formal.assertActive(
+        !(((state === stFillReq) | (state === stFillResp)) & !fillSingle) | !fillSetValid,
+        "icache_inflight_fill_set_invalid"
+      )
+
+      // fence.i invalidation clears every valid bit and blocks allocation/hits.
+      val prevInvalidate = RegInit(false.B)
+      prevInvalidate := io.invalidate
+      val anyValid = validBits.foldLeft[Referable[Bool]](false.B)(_ | _)
+      DitDahE2Formal.assertActive(!prevInvalidate | !anyValid, "icache_invalidate_clears_all_valid")
+      DitDahE2Formal.assertActive(!io.invalidate | (!lookupHit & !writeTagEn & !io.core.request.ready), "icache_invalidate_blocks_hit_alloc")
+      DitDahE2Formal.assertActive(!fillInvalidated | !writeTagEn, "icache_invalidated_fill_never_allocates")
+    }
+
+    DitDahE2Formal.cover(p.enableFormalLayers) {
+      DitDahE2Formal.coverActive(lookupHit, "icache_lookup_hit")
+      DitDahE2Formal.coverActive(writeTagEn, "icache_alloc_fill_complete")
+      DitDahE2Formal.coverActive(memRespFire & fillSingle, "icache_single_word_bypass")
+      DitDahE2Formal.coverActive(((state === stFillReq) | (state === stFillResp)) & io.invalidate, "icache_invalidate_during_fill")
+      DitDahE2Formal.coverActive(memRespFire & io.memory.response.bits.fault, "icache_fill_fault")
+    }

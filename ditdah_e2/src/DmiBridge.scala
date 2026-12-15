@@ -16,7 +16,10 @@ object DitDahE2DmiBridge extends Generator[Parameters, UnitLayers, DitDahE2DmiBr
     val systemReset = DebugReset.release(io.clock, io.reset)
     val acknowledged = Wire(Bool())
     val responsePayload = Wire(Bits(34))
-    val (requestToggle, requestPayload) = ClockScope.posedge(io.tck) {
+    val obsReqMeta = Wire(Bool())
+    val obsReqSync = Wire(Bool())
+    val obsWaiting = Wire(Bool())
+    val (requestToggle, requestPayload, obsBusy, obsAckMeta, obsAckSync) = ClockScope.posedge(io.tck) {
       ResetScope.asyncActiveHigh(tapReset) {
         val toggle = RegInit(false.B)
         val payload = RegInit(0.B(41))
@@ -35,7 +38,26 @@ object DitDahE2DmiBridge extends Generator[Parameters, UnitLayers, DitDahE2DmiBr
           busy := true.B
         }
         when(io.upstream.response.valid & io.upstream.response.ready) { busy := false.B }
-        (toggle, payload)
+        DitDahE2Formal.safety(p.enableFormalLayers) {
+          val cdcAligned = (acknowledged === toggle) & (obsReqMeta === toggle) & (obsReqSync === toggle) & !obsWaiting
+          DitDahE2Formal.assertAfterReset(!busy & !io.upstream.response.valid, "dmi_bridge_tap_reset_clean")
+          DitDahE2Formal.assertActive(busy | (cdcAligned & (ackMeta === toggle) & (ackSync === toggle)), "dmi_bridge_cdc_idle_sync")
+          DitDahE2Formal.assertActive(!(busy & (ackSync === toggle)) | (cdcAligned & (ackMeta === toggle)), "dmi_bridge_cdc_acksync_sync")
+          DitDahE2Formal.assertActive(!(busy & (ackMeta === toggle)) | cdcAligned, "dmi_bridge_cdc_ackmeta_sync")
+          DitDahE2Formal.assertActive(!(io.upstream.request.ready & io.upstream.response.valid), "dmi_bridge_up_req_resp_exclusive")
+          DitDahE2Formal.assertActive(!(io.upstream.request.ready & busy), "dmi_bridge_up_ready_requires_idle")
+          DitDahE2Formal.assertActive(!io.upstream.response.valid | (busy & (ackSync === toggle)), "dmi_bridge_up_resp_requires_ack")
+          DitDahE2Formal.assertDecoupledStable(
+            io.upstream.response.valid, io.upstream.response.ready,
+            io.upstream.response.bits.data.asBits ## io.upstream.response.bits.status.asBits,
+            34, "dmi_bridge_up_resp_stable"
+          )
+        }
+        DitDahE2Formal.cover(p.enableFormalLayers) {
+          DitDahE2Formal.coverActive(io.upstream.request.valid & io.upstream.request.ready, "dmi_bridge_up_req_fire")
+          DitDahE2Formal.coverActive(io.upstream.response.valid & io.upstream.response.ready, "dmi_bridge_up_resp_fire")
+        }
+        (toggle, payload, busy, ackMeta, ackSync)
       }
     }
     ClockScope.posedge(io.clock) {
@@ -49,6 +71,9 @@ object DitDahE2DmiBridge extends Generator[Parameters, UnitLayers, DitDahE2DmiBr
         requestSync := requestMeta
         acknowledged := ack
         responsePayload := response
+        obsReqMeta := requestMeta
+        obsReqSync := requestSync
+        obsWaiting := waiting
         io.downstream.request.valid := (requestSync =/= ack) & !waiting
         io.downstream.request.bits.address := requestPayload.bits(40, 34).asUInt
         io.downstream.request.bits.data := requestPayload.bits(33, 2).asUInt
@@ -60,6 +85,34 @@ object DitDahE2DmiBridge extends Generator[Parameters, UnitLayers, DitDahE2DmiBr
           response := io.downstream.response.bits.data.asBits ## io.downstream.response.bits.status.asBits
           ack := requestSync
           waiting := false.B
+        }
+        DitDahE2Formal.safety(p.enableFormalLayers) {
+          DitDahE2Formal.assertAfterReset(
+            !waiting & !io.downstream.request.valid & !io.downstream.response.ready,
+            "dmi_bridge_sys_reset_clean"
+          )
+          DitDahE2Formal.assertActive(
+            obsBusy | ((ack === requestToggle) & (requestMeta === requestToggle) & (requestSync === requestToggle) &
+              !waiting & (obsAckMeta === requestToggle) & (obsAckSync === requestToggle)),
+            "dmi_bridge_sys_cdc_idle_sync"
+          )
+          DitDahE2Formal.assertActive(!(obsBusy & (ack === requestToggle)) | ((requestMeta === requestToggle) & (requestSync === requestToggle) & !waiting), "dmi_bridge_cdc_ack_sync")
+          DitDahE2Formal.assertActive(!(obsBusy & (requestSync === requestToggle)) | (requestMeta === requestToggle), "dmi_bridge_cdc_reqsync_sync")
+          DitDahE2Formal.assertActive(!waiting | (obsBusy & (requestSync =/= ack) & (requestSync === requestToggle) & (requestMeta === requestToggle) & (obsAckMeta === ack) & (obsAckSync === ack)), "dmi_bridge_cdc_waiting_sync")
+          DitDahE2Formal.assertActive(!(io.downstream.request.valid & waiting), "dmi_bridge_down_single_outstanding")
+          DitDahE2Formal.assertActive(
+            io.downstream.response.ready === (waiting | accepted),
+            "dmi_bridge_down_resp_ready_discipline"
+          )
+          DitDahE2Formal.assertDecoupledStable(
+            io.downstream.request.valid, io.downstream.request.ready,
+            io.downstream.request.bits.address.asBits ## io.downstream.request.bits.data.asBits ## io.downstream.request.bits.op.asBits,
+            41, "dmi_bridge_down_req_stable"
+          )
+        }
+        DitDahE2Formal.cover(p.enableFormalLayers) {
+          DitDahE2Formal.coverActive(accepted, "dmi_bridge_down_req_fire")
+          DitDahE2Formal.coverActive(io.downstream.response.valid & io.downstream.response.ready, "dmi_bridge_down_resp_fire")
         }
       }
     }

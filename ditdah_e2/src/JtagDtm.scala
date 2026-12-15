@@ -90,3 +90,41 @@ object DitDahE2JtagDtm extends Generator[Parameters, UnitLayers, DitDahE2JtagDtm
     }
     io.tdo := tdo
     io.tdoEnable := (state === 4.U(4)) | (state === 11.U(4))
+
+    DitDahE2Formal.safety(p.enableFormalLayers) {
+      DitDahE2Formal.assertAfterReset(
+        (state === 0.U(4)) & !waiting & (sticky === 0.U(2)) & !io.dmi.request.valid & !io.tdoEnable,
+        "jtag_reset_clean"
+      )
+      DitDahE2Formal.assertActive(!(io.dmi.request.valid & !io.dmi.request.ready), "jtag_dmi_req_only_when_ready")
+      DitDahE2Formal.assertActive(!(io.dmi.request.valid & waiting), "jtag_dmi_single_outstanding")
+      DitDahE2Formal.assertActive(
+        !io.dmi.request.valid | ((io.dmi.request.bits.op === 1.U(2)) | (io.dmi.request.bits.op === 2.U(2))),
+        "jtag_dmi_req_op_legal"
+      )
+      DitDahE2Formal.assertActive(
+        !io.dmi.request.valid | ((state === 8.U(4)) & (ir === 17.U(5)) & (sticky === 0.U(2))),
+        "jtag_dmi_req_only_update_dr"
+      )
+      DitDahE2Formal.assertActive(io.dmi.response.ready, "jtag_dmi_resp_always_ready")
+      DitDahE2Formal.assertActive(
+        io.tdoEnable === ((state === 4.U(4)) | (state === 11.U(4))),
+        "jtag_tdo_enable_shift_only"
+      )
+      val prevReqFire = RegInit(false.B)
+      val prevCompleting = RegInit(false.B)
+      val prevTlr = RegInit(false.B)
+      prevReqFire := io.dmi.request.valid & io.dmi.request.ready
+      prevCompleting := completing
+      prevTlr := state === 0.U(4)
+      DitDahE2Formal.assertActive(!prevReqFire | waiting, "jtag_req_sets_waiting")
+      DitDahE2Formal.assertActive(!prevCompleting | !waiting, "jtag_resp_clears_waiting")
+      DitDahE2Formal.assertActive(!prevTlr | (!waiting & (sticky === 0.U(2))), "jtag_tlr_clears_dmi_state")
+    }
+    DitDahE2Formal.cover(p.enableFormalLayers) {
+      DitDahE2Formal.coverActive(io.dmi.request.valid & io.dmi.request.ready, "jtag_dmi_req_fire")
+      DitDahE2Formal.coverActive(completing, "jtag_dmi_resp_complete")
+      DitDahE2Formal.coverActive(state === 11.U(4), "jtag_shift_ir")
+      DitDahE2Formal.coverActive(state === 4.U(4), "jtag_shift_dr")
+      DitDahE2Formal.coverActive(sticky === 3.U(2), "jtag_sticky_busy")
+    }
