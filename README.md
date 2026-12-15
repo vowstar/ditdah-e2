@@ -1,7 +1,7 @@
 # DitDah-E2
 
 DitDah-E2 is a configurable 32-bit RISC-V processor for embedded control.
-Its three-stage pipeline combines branch prediction, accelerated multiplication and concurrent AXI access.
+Its three-stage pipeline combines branch prediction, accelerated multiplication, deterministic vectored IRQ tail-chaining and concurrent AXI access.
 
 <p align="center">
   <a href="https://github.com/vowstar/ditdah-e2/issues/1"><img src="https://github.com/user-attachments/assets/8af32b8f-4c40-4cd1-82a4-8c76f8294a3b" alt="DitDah-E2 layout with 16 KiB instruction SRAM and 32 KiB data SRAM" width="640"></a>
@@ -17,14 +17,14 @@ Nominal STA: TT, 0.75 V, 25 °C, extracted RC, SI off. CoreMark: GCC 15.3 `-O3`,
 
 ## Microarchitecture
 
-[![DitDah-E2 three-stage RV32IMAC core, local SRAM, atomic endpoint, debug and AXI4-Lite platform architecture](doc/ditdah_e2_microarchitecture.drawio.svg)](doc/microarchitecture.md)
+[![DitDah-E2 three-stage RV32IMAFC core, optional FPU, XIP I-cache, native TCM, debug and AXI4-Lite platform architecture](doc/ditdah_e2_microarchitecture.drawio.svg)](doc/microarchitecture.md)
 
 | Instruction configuration | ISA string |
 | --- | --- |
 | Default | `RV32IMC_Zicntr_Zicsr_Zifencei` |
-| All instruction options | `RV32IMAC_Zicntr_Zicsr_Zifencei_Zba_Zbb_Zbs` |
+| All instruction options | `RV32IMAFC_Zicntr_Zicsr_Zifencei_Zba_Zbb_Zbs` |
 
-Compile with `-mabi=ilp32` and the lowercase `-march` ISA string; privilege modes, PMP and Debug are configured separately.
+Compile with `-mabi=ilp32` (`-mabi=ilp32f` when `enableFpu=true`) and the lowercase `-march` ISA string; privilege modes, PMP, TCM, I-cache and Debug are configured separately.
 
 | Option | Default | Capability |
 | --- | --- | --- |
@@ -34,13 +34,16 @@ Compile with `-mabi=ilp32` and the lowercase `-march` ISA string; privilege mode
 | `axiConcurrent` | `true` | Two ordered AXI reads and independent write progress |
 | `enableZba`, `enableZbb`, `enableZbs` | `false` | Address, basic and single-bit operations |
 | `enableA` | `false` | Word LR/SC and AMOs with a shared atomic memory endpoint |
+| `enableFpu` | `false` | Single-precision `RV32F` / `RV32FC` FPU (`fcsr`, `mstatus.FS`) |
+| `enableTcm` | `false` | Native zero-wait `ITCM` / `DTCM` (`itcmBase`/`itcmSize`, `dtcmBase`/`dtcmSize`) |
+| `iCacheBytes` | `0` | Direct-mapped XIP instruction cache (`0`, `4096` or `8192` bytes, 16B lines) |
 | `protectedMode` | `false` | M/U privilege modes, counter permissions and 16 PMP entries |
 | `enableDebug` | `false` | Halt, resume, step, abstract register/memory access and a two-word Program Buffer |
 | `enableJtag` | `false` | JTAG DTM/CDC; requires Debug and an explicit `jtagIdcode` |
 | `triggerCount` | `0` | Zero or two execute-address triggers; two requires Debug |
 | `enableSba` | `false` | 32-bit system bus addressing with 8/16/32-bit accesses; requires Debug |
 
-The default privilege mode is M. Protected configurations add U; S mode and an MMU are absent. Debug supports synchronous DMI or JTAG. SBA accesses memory while the hart runs or is halted.
+The default privilege mode is M; protected configurations add U without S mode or an MMU. Vectored interrupts support fast entry, fast MRET and back-to-back tail-chaining. Debug supports synchronous DMI or JTAG, and SBA accesses memory while the hart runs or is halted.
 
 ## Build and integrate
 
@@ -58,7 +61,7 @@ printf '%s\n' '{"branchPrediction":false}' > result/no-prediction.json
 python3 scripts/build_rtl.py --config result/no-prediction.json --output result/no-prediction-rtl
 ```
 
-The core exposes separate instruction and data ports, plus an optional SBA master; platform tops expose standard Clock, Reset, AMBA AXI4-Lite, Interrupt, JTAG and Pulse protocol boundaries.
+The core exposes instruction, data, optional native ITCM/DTCM and optional SBA ports; platform tops expose standard Clock, Reset, AMBA AXI4-Lite, Interrupt, JTAG and Pulse protocol boundaries.
 `DitDahE2Platform` (A disabled) connects to console/timer devices, optional shared local ITCM/DTCM SRAM banks and AXI4-Lite memory; `DitDahE2AtomicPlatform` (A enabled) serializes all SRAM writers, SBA and external competitors through the shared atomic endpoint.
 
 ```sh
@@ -71,8 +74,7 @@ make syntheke-platform
 make software
 ```
 
-[Integration contracts](doc/microarchitecture.md) define stage ownership, memory completion and reset behavior. [System bus access](doc/debug-system-bus.md) covers debugger use. [Local memory](doc/local-memory.md) covers bank configuration, ROM boot and SRAM binding.
-`DitDahE2PlatformBlock` exports functional integration ports and retains observation signals internally for verification.
+[Integration contracts](doc/microarchitecture.md) define stage ownership, memory completion and reset behavior; [Design objectives](doc/commercial_objectives.md) summarize positioning. [System bus access](doc/debug-system-bus.md) covers debugger use; [Local memory](doc/local-memory.md) covers banks, ROM boot and SRAM binding. `DitDahE2PlatformBlock` exports functional ports and keeps probes internal.
 
 ## Verify
 
