@@ -160,16 +160,39 @@ object Csr extends Generator[Parameters, UnitLayers, CsrIO, UnitProbe]:
       (0.B(10) ## tw.asBits ## 0.B(3) ## mprv.asBits ## 0.B(4) ##
         mppUser.?(0.B(2), 3.B(2)) ## 0.B(3) ## mpie.asBits ## 0.B(3) ## mie.asBits ## 0.B(3)).asUInt
     else (0.B(19) ## 3.B(2) ## 0.B(3) ## mpie.asBits ## 0.B(3) ## mie.asBits ## 0.B(3)).asUInt
-    val named = (Seq(0x300, 0x301, 0x304, 0x305, 0x310, 0x320, 0x340, 0x341,
-      0x342, 0x343, 0x344, 0xb00, 0xb80, 0xb02, 0xb82,
-      0xc00, 0xc80, 0xc01, 0xc81, 0xc02, 0xc82, 0xf11, 0xf12, 0xf13, 0xf14, 0xf15) ++
-      (if p.protectedMode then Seq(0x30a, 0x31a) else Seq.empty))
-      .map(address => io.address === address.U(12)).reduce(_ | _)
-    val zeroCounter = ((io.address >= 0xb03.U(12)) & (io.address <= 0xb1f.U(12))) |
-      ((io.address >= 0xb83.U(12)) & (io.address <= 0xb9f.U(12))) |
-      ((io.address >= 0x323.U(12)) & (io.address <= 0x33f.U(12)))
-    val counterAccess = if p.protectedMode then io.address === 0x306.U(12) else false.B
-    val implemented = named | zeroCounter | io.protectionSelected | counterAccess | triggerSelected
+    val addrHi = io.address.asBits.bits(11, 8)
+    val addrLo = io.address.asBits.bits(7, 0)
+    val is3xx = addrHi === 0x3.B(4)
+    val isBxx = addrHi === 0xb.B(4)
+    val isCxx = addrHi === 0xc.B(4)
+    val isFxx = addrHi === 0xf.B(4)
+    val sel300 = is3xx & (addrLo === 0x00.B(8))
+    val sel301 = is3xx & (addrLo === 0x01.B(8))
+    val sel304 = is3xx & (addrLo === 0x04.B(8))
+    val sel305 = is3xx & (addrLo === 0x05.B(8))
+    val sel310 = is3xx & (addrLo === 0x10.B(8))
+    val sel320 = is3xx & (addrLo === 0x20.B(8))
+    val sel340 = is3xx & (addrLo === 0x40.B(8))
+    val sel341 = is3xx & (addrLo === 0x41.B(8))
+    val sel342 = is3xx & (addrLo === 0x42.B(8))
+    val sel343 = is3xx & (addrLo === 0x43.B(8))
+    val sel344 = is3xx & (addrLo === 0x44.B(8))
+    val selMenv = if p.protectedMode then (io.address === 0x30a.U(12)) | (io.address === 0x31a.U(12)) else false.B
+    val counterAccess = if p.protectedMode then is3xx & (addrLo === 0x06.B(8)) else false.B
+    val sel323_33f = is3xx & (addrLo.bits(7, 5) === 1.B(3)) & (addrLo.bits(4, 0).asUInt >= 3.U(5))
+    val selBValid = isBxx & (addrLo.bits(6, 5) === 0.B(2)) & (addrLo.bits(4, 0) =/= 1.B(5))
+    val selCValid = isCxx & (addrLo.bits(6, 2) === 0.B(5)) & (addrLo.bits(1, 0) =/= 3.B(2))
+    val selFValid = isFxx & (addrLo.bits(7, 3) === 2.B(5)) &
+      (addrLo.bits(2, 0).asUInt >= 1.U(3)) & (addrLo.bits(2, 0).asUInt <= 5.U(3))
+    val implemented = sel300 | sel301 | sel304 | sel305 | sel310 | sel320 |
+      sel340 | sel341 | sel342 | sel343 | sel344 | selMenv | sel323_33f |
+      selBValid | selCValid | selFValid | io.protectionSelected | counterAccess | triggerSelected
+    val selCycleLo = (isBxx | isCxx) & (addrLo === 0x00.B(8))
+    val selCycleHi = (isBxx | isCxx) & (addrLo === 0x80.B(8))
+    val selInstretLo = (isBxx | isCxx) & (addrLo === 0x02.B(8))
+    val selInstretHi = (isBxx | isCxx) & (addrLo === 0x82.B(8))
+    val selTimeLo = isCxx & (addrLo === 0x01.B(8))
+    val selTimeHi = isCxx & (addrLo === 0x81.B(8))
     val pending = (io.interrupts.external.asBits ## 0.B(3) ## io.interrupts.timer.asBits ##
       0.B(3) ## io.interrupts.software.asBits ## 0.B(3)).asUInt
     io.interruptPending := (pending.asBits & interruptEnables.asBits).asUInt
@@ -184,36 +207,34 @@ object Csr extends Generator[Parameters, UnitLayers, CsrIO, UnitProbe]:
         }
     io.illegal := !implemented | (io.writeRequested & readOnly) |
       (io.userMode & !io.debugAccess & ((io.address.asBits.bits(9, 8) =/= 0.B(2)) | userCounterDenied))
-    io.readData := 0.U(32)
-    when(io.address === 0x300.U(12)) { io.readData := status }
     val misa = 0x40000100L | (if p.enableA then 1L else 0L) | (if p.enableM then 0x1000L else 0L) | (if p.enableC then 4L else 0L) |
       (if p.enableZba && p.enableZbb && p.enableZbs then 2L else 0L) |
       (if p.protectedMode then 0x100000L else 0L)
     io.misa := misa.U(32)
-    when(io.address === 0x301.U(12)) { io.readData := misa.U(32) }
-    when(io.address === 0x304.U(12)) { io.readData := interruptEnables }
-    when(io.address === 0x305.U(12)) { io.readData := mtvec }
-    when(io.address === 0x340.U(12)) { io.readData := mscratch }
-    when(io.address === 0x341.U(12)) { io.readData := mepc }
-    when(io.address === 0x342.U(12)) { io.readData := mcause }
-    when(io.address === 0x343.U(12)) { io.readData := mtval }
-    when(io.address === 0x344.U(12)) { io.readData := pending }
-    when(io.address === 0x320.U(12)) { io.readData := inhibit }
-    when(counterAccess) { io.readData := counterEnable }
-    when(triggerSelected) { io.readData := triggerRead }
-    when(io.protectionSelected) { io.readData := protectionRead }
-    for address <- Seq(0xb00, 0xc00) do
-      when(io.address === address.U(12)) { io.readData := counters.io.cycleCount.asBits.bits(31, 0).asUInt }
-    for address <- Seq(0xb80, 0xc80) do
-      when(io.address === address.U(12)) { io.readData := counters.io.cycleCount.asBits.bits(63, 32).asUInt }
-    for address <- Seq(0xb02, 0xc02) do
-      when(io.address === address.U(12)) { io.readData := counters.io.instretCount.asBits.bits(31, 0).asUInt }
-    for address <- Seq(0xb82, 0xc82) do
-      when(io.address === address.U(12)) { io.readData := counters.io.instretCount.asBits.bits(63, 32).asUInt }
-    when(io.address === 0xc01.U(12)) { io.readData := io.timeValue.asBits.bits(31, 0).asUInt }
-    when(io.address === 0xc81.U(12)) { io.readData := io.timeValue.asBits.bits(63, 32).asUInt }
+    def gatedCsr(cond: Referable[Bool], v: Referable[UInt]): Referable[Bits] = cond.?(v, 0.U(32)).asBits
+    io.readData := Seq(
+      gatedCsr(sel300, status),
+      gatedCsr(sel301, misa.U(32)),
+      gatedCsr(sel304, interruptEnables),
+      gatedCsr(sel305, mtvec),
+      gatedCsr(sel340, mscratch),
+      gatedCsr(sel341, mepc),
+      gatedCsr(sel342, mcause),
+      gatedCsr(sel343, mtval),
+      gatedCsr(sel344, pending),
+      gatedCsr(sel320, inhibit),
+      gatedCsr(counterAccess, counterEnable),
+      gatedCsr(triggerSelected, triggerRead),
+      gatedCsr(io.protectionSelected, protectionRead),
+      gatedCsr(selCycleLo, counters.io.cycleCount.asBits.bits(31, 0).asUInt),
+      gatedCsr(selCycleHi, counters.io.cycleCount.asBits.bits(63, 32).asUInt),
+      gatedCsr(selInstretLo, counters.io.instretCount.asBits.bits(31, 0).asUInt),
+      gatedCsr(selInstretHi, counters.io.instretCount.asBits.bits(63, 32).asUInt),
+      gatedCsr(selTimeLo, io.timeValue.asBits.bits(31, 0).asUInt),
+      gatedCsr(selTimeHi, io.timeValue.asBits.bits(63, 32).asUInt)
+    ).reduce(_ | _).asUInt
     val vectorBase = (mtvec.asBits.bits(31, 2) ## 0.B(2)).asUInt
-    val vectorOffset = (io.cause.asBits.bits(29, 0) ## 0.B(2)).asUInt
+    val vectorOffset = (0.B(26) ## io.cause.asBits.bits(3, 0) ## 0.B(2)).asUInt
     io.trapTarget := (mtvec.asBits.bit(0) & io.cause.asBits.bit(31)).?(
       (vectorBase + vectorOffset).asBits.bits(31, 0).asUInt, vectorBase)
     io.returnPc := mepc
@@ -226,10 +247,10 @@ object Csr extends Generator[Parameters, UnitLayers, CsrIO, UnitProbe]:
     val write = io.commit & io.writeRequested & !io.illegal & !io.trap & !io.mret
     protectionWrite := write
     protectionWriteData := writeData
-    counters.io.writeCycle := write & ((io.address === 0xb00.U(12)) | (io.address === 0xb80.U(12)))
-    counters.io.writeInstret := write & ((io.address === 0xb02.U(12)) | (io.address === 0xb82.U(12)))
+    counters.io.writeCycle := write & isBxx & ((addrLo === 0x00.B(8)) | (addrLo === 0x80.B(8)))
+    counters.io.writeInstret := write & isBxx & ((addrLo === 0x02.B(8)) | (addrLo === 0x82.B(8)))
     when(write) {
-      when(io.address === 0x300.U(12)) {
+      when(sel300) {
         mieNext := writeData.asBits.bit(3)
         mpieNext := writeData.asBits.bit(7)
         if p.protectedMode then
@@ -238,18 +259,19 @@ object Csr extends Generator[Parameters, UnitLayers, CsrIO, UnitProbe]:
           twNext := writeData.asBits.bit(21)
       }
       when(counterAccess) { counterEnableNext := writeData.asBits.bits(2, 0).asUInt }
-      when(io.address === 0x304.U(12)) { interruptEnablesNext := (writeData.asBits.bits(11, 0) & 0x888.B(12)).asUInt }
-      when(io.address === 0x305.U(12)) {
+      when(sel304) { interruptEnablesNext := (writeData.asBits.bits(11, 0) & 0x888.B(12)).asUInt }
+      when(sel305) {
         mtvecNext := (writeData.asBits.bits(31, 2) ## 0.B(1) ## (writeData.asBits.bits(1, 0) === 1.B(2)).asBits).asUInt
       }
-      when(io.address === 0x320.U(12)) { inhibitNext := (writeData.asBits.bits(2, 0) & 5.B(3)).asUInt }
-      when(io.address === 0x340.U(12)) { mscratchNext := writeData }
-      when(io.address === 0x341.U(12)) {
-        mepcNext := (if p.enableC then writeData.asBits.bits(31, 1) ## 0.B(1) else writeData.asBits.bits(31, 2) ## 0.B(2)).asUInt
-      }
-      when(io.address === 0x342.U(12)) { mcauseNext := writeData }
-      when(io.address === 0x343.U(12)) { mtvalNext := writeData }
+      when(sel320) { inhibitNext := (writeData.asBits.bits(2, 0) & 5.B(3)).asUInt }
+      when(sel340) { mscratchNext := writeData }
     }
+    val alignedWriteEpc = (if p.enableC then writeData.asBits.bits(31, 1) ## 0.B(1) else writeData.asBits.bits(31, 2) ## 0.B(2)).asUInt
+    val alignedTrapPc = (if p.enableC then io.trapPc.asBits.bits(31, 1) ## 0.B(1) else io.trapPc.asBits.bits(31, 2) ## 0.B(2)).asUInt
+    // Keep trap/CSR next-state muxes independent of the 32b trace writeMask fanout nets.
+    mepcNext := io.trap.?(alignedTrapPc, (write & sel341).?(alignedWriteEpc, mepc))
+    mcauseNext := io.trap.?(io.cause, (write & sel342).?(writeData, mcause))
+    mtvalNext := io.trap.?(io.tval, (write & sel343).?(writeData, mtval))
     when(io.mret & !io.trap) {
       mieNext := mpie
       mpieNext := true.B
@@ -269,9 +291,6 @@ object Csr extends Generator[Parameters, UnitLayers, CsrIO, UnitProbe]:
       if p.protectedMode then
         mppUserNext := userMode
         userModeNext := false.B
-      mepcNext := (if p.enableC then io.trapPc.asBits.bits(31, 1) ## 0.B(1) else io.trapPc.asBits.bits(31, 2) ## 0.B(2)).asUInt
-      mcauseNext := io.cause
-      mtvalNext := io.tval
     }
 
     mie := mieNext
@@ -321,27 +340,27 @@ object Csr extends Generator[Parameters, UnitLayers, CsrIO, UnitProbe]:
         io.writeMask := triggerWriteMask
         io.writtenData := triggerWrittenData
       }
-      when(io.address === 0x300.U(12)) {
+      when(sel300) {
         io.writeMask := statusMask
         io.writtenData := nextStatus
         io.statusTrace.writeMask := statusMask
       }
-      when(io.address === 0x304.U(12)) { io.writeMask := 0x888.U(32); io.writtenData := interruptEnablesNext }
-      when(io.address === 0x305.U(12)) { io.writeMask := 0xfffffffdL.U(32); io.writtenData := mtvecNext }
-      when(io.address === 0x320.U(12)) { io.writeMask := 5.U(32); io.writtenData := inhibitNext }
+      when(sel304) { io.writeMask := 0x888.U(32); io.writtenData := interruptEnablesNext }
+      when(sel305) { io.writeMask := 0xfffffffdL.U(32); io.writtenData := mtvecNext }
+      when(sel320) { io.writeMask := 5.U(32); io.writtenData := inhibitNext }
       when(counterAccess) { io.writeMask := 7.U(32); io.writtenData := counterEnableNext }
-      when(io.address === 0x340.U(12)) { io.writeMask := 0xffffffffL.U(32); io.writtenData := mscratchNext }
-      when(io.address === 0x341.U(12)) {
+      when(sel340) { io.writeMask := 0xffffffffL.U(32); io.writtenData := mscratchNext }
+      when(sel341) {
         io.writeMask := epcMask
         io.writtenData := mepcNext
         io.epcTrace.writeMask := epcMask
       }
-      when(io.address === 0x342.U(12)) {
+      when(sel342) {
         io.writeMask := 0xffffffffL.U(32)
         io.writtenData := mcauseNext
         io.causeTrace.writeMask := 0xffffffffL.U(32)
       }
-      when(io.address === 0x343.U(12)) {
+      when(sel343) {
         io.writeMask := 0xffffffffL.U(32)
         io.writtenData := mtvalNext
         io.valueTrace.writeMask := 0xffffffffL.U(32)

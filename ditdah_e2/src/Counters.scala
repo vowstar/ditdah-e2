@@ -26,23 +26,29 @@ object Counters extends Generator[Parameters, UnitLayers, CounterIO, UnitProbe]:
     val io = summon[Interface[CounterIO]]
     given ClockScope = ClockScope.posedge(io.clock)
     given ResetScope = ResetScope.syncActiveHigh(io.reset)
-    val cycleCount = RegInit(0.U(64))
-    val instretCount = RegInit(0.U(64))
-    when(!io.inhibit.asBits.bit(0)) {
-      cycleCount := (cycleCount + 1.U(64)).asBits.bits(63, 0).asUInt
+    val cycleLo = RegInit(0.U(32))
+    val cycleHi = RegInit(0.U(32))
+    val instretLo = RegInit(0.U(32))
+    val instretHi = RegInit(0.U(32))
+    val incCycle = !io.inhibit.asBits.bit(0) & !io.writeCycle
+    val incInstret = io.retire & !io.inhibit.asBits.bit(2) & !io.writeInstret
+    when(incCycle) {
+      cycleLo := (cycleLo + 1.U(32)).asBits.bits(31, 0).asUInt
     }
-    when(io.retire & !io.inhibit.asBits.bit(2)) {
-      instretCount := (instretCount + 1.U(64)).asBits.bits(63, 0).asUInt
+    when(incCycle & (cycleLo === 0xffffffffL.U(32))) {
+      cycleHi := (cycleHi + 1.U(32)).asBits.bits(31, 0).asUInt
+    }
+    when(incInstret) {
+      instretLo := (instretLo + 1.U(32)).asBits.bits(31, 0).asUInt
+    }
+    when(incInstret & (instretLo === 0xffffffffL.U(32))) {
+      instretHi := (instretHi + 1.U(32)).asBits.bits(31, 0).asUInt
     }
     when(io.writeCycle) {
-      cycleCount := io.high.?(
-        (io.writeData.asBits ## cycleCount.asBits.bits(31, 0)).asUInt,
-        (cycleCount.asBits.bits(63, 32) ## io.writeData.asBits).asUInt)
+      when(io.high) { cycleHi := io.writeData }.otherwise { cycleLo := io.writeData }
     }
     when(io.writeInstret) {
-      instretCount := io.high.?(
-        (io.writeData.asBits ## instretCount.asBits.bits(31, 0)).asUInt,
-        (instretCount.asBits.bits(63, 32) ## io.writeData.asBits).asUInt)
+      when(io.high) { instretHi := io.writeData }.otherwise { instretLo := io.writeData }
     }
-    io.cycleCount := cycleCount
-    io.instretCount := instretCount
+    io.cycleCount := (cycleHi.asBits ## cycleLo.asBits).asUInt
+    io.instretCount := (instretHi.asBits ## instretLo.asBits).asUInt

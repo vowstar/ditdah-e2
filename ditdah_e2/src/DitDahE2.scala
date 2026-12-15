@@ -22,6 +22,74 @@ object DitDahE2 extends Generator[Parameters, CoreLayers, CoreIO, CoreProbe]:
   private def connectSubunits(body: () => Unit): Unit = body()
   private def executeValue(body: () => Referable[UInt]): Referable[UInt] = body()
   private def issueExecution(body: () => Wire[Bool]): Wire[Bool] = body()
+  private def readRegisters(registers: Seq[Reg[UInt]], rs1: Referable[UInt], rs2: Referable[UInt])
+      (using Arena, Context, Block, InstanceContext): (Wire[UInt], Wire[UInt]) =
+    val r1 = Wire(UInt(32))
+    val r2 = Wire(UInt(32))
+    r1 := 0.U(32)
+    r2 := 0.U(32)
+    for i <- 1 to 31 do
+      when(rs1 === i.U(5)) { r1 := registers(i - 1) }
+      when(rs2 === i.U(5)) { r2 := registers(i - 1) }
+    (r1, r2)
+  private def decodeFrontRs(p: Parameters, frontWord: Referable[UInt], frontLength: Referable[UInt])
+      (using Arena, Context, Block, InstanceContext): (Referable[UInt], Referable[UInt]) =
+    val fw = frontWord.asBits
+    val fullRs1 = fw.bits(19, 15).asUInt
+    val fullRs2 = fw.bits(24, 20).asUInt
+    if !p.enableC then (fullRs1, fullRs2)
+    else
+      val short = frontLength === 2.U(3)
+      val q = fw.bits(1, 0)
+      val f3 = fw.bits(15, 13)
+      val cRd = fw.bits(11, 7).asUInt
+      val cRs2Raw = fw.bits(6, 2).asUInt
+      val cPrime1 = (1.B(2) ## fw.bits(9, 7)).asUInt
+      val cPrime2 = (1.B(2) ## fw.bits(4, 2)).asUInt
+      val cRs1Zero = ((q === 1.B(2)) & (f3 === 2.B(3))) |
+        ((q === 2.B(2)) & (f3 === 4.B(3)) & !fw.bit(12) & (fw.bits(6, 2) =/= 0.B(5)))
+      val cRs1Sp = ((q === 0.B(2)) & (f3 === 0.B(3))) |
+        ((q === 1.B(2)) & (f3 === 3.B(3))) | ((q === 2.B(2)) & f3.bit(1))
+      val cRs1Prime = ((q === 0.B(2)) & (f3 =/= 0.B(3))) | ((q === 1.B(2)) & f3.bit(2))
+      val cRs1 = cRs1Zero.?(0.U(5), cRs1Sp.?(2.U(5), cRs1Prime.?(cPrime1, cRd)))
+      val cRs2 = (q === 2.B(2)).?(cRs2Raw, ((q === 1.B(2)) & f3.bit(1)).?(0.U(5), cPrime2))
+      (short.?(cRs1, fullRs1), short.?(cRs2, fullRs2))
+  private def extractLoad(data: Referable[UInt], lane: Referable[UInt], size: Referable[UInt], unsigned: Referable[Bool])
+      (using Arena, Context, Block, InstanceContext): Referable[UInt] =
+    val respBits = data.asBits
+    val respB0 = respBits.bits(7, 0)
+    val respB1 = respBits.bits(15, 8)
+    val respB2 = respBits.bits(23, 16)
+    val respB3 = respBits.bits(31, 24)
+    val lane0 = lane.asBits.bit(0)
+    val lane1 = lane.asBits.bit(1)
+    val loadB0 = lane1.?(lane0.?(respB3, respB2), lane0.?(respB1, respB0))
+    val loadB1Raw = lane1.?(respB3, respB1)
+    val isByte = size === 0.U(2)
+    val isHalf = size === 1.U(2)
+    val loadSignBit = isByte.?(loadB0.bit(7), loadB1Raw.bit(7)) & !unsigned
+    val loadFill8 = loadSignBit.?(0xff.B(8), 0.B(8))
+    val loadB1 = isByte.?(loadFill8, loadB1Raw)
+    val loadUpper16 = (isByte | isHalf).?(loadFill8 ## loadFill8, respB3 ## respB2)
+    (loadUpper16 ## loadB1 ## loadB0).asUInt
+  private def sumEquals(lhs: Referable[UInt], rhs: Referable[UInt], target: Referable[UInt])
+      (using Arena, Context, Block, InstanceContext): Referable[Bool] =
+    val p = lhs.asBits ^ rhs.asBits
+    val g = lhs.asBits & rhs.asBits
+    val w = p ^ target.asBits
+    val c = (g | (p & w)).bits(30, 0) ## 0.B(1)
+    w === c
+  private def frontPredictionMatches(p: Parameters, expBits: Referable[Bits], expOpcode: Referable[Bits],
+      pc: Referable[UInt], length: Referable[UInt], predTarget: Referable[UInt])
+      (using Arena, Context, Block, InstanceContext): (Referable[Bool], Referable[Bool]) =
+    if !p.branchPrediction then (false.B, false.B)
+    else
+      val expSign = expBits.bit(31)
+      val frontImmB = (expSign.?(0x7ffff.B(19), 0.B(19)) ## expBits.bits(31, 31) ## expBits.bits(7, 7) ## expBits.bits(30, 25) ## expBits.bits(11, 8) ## 0.B(1)).asUInt
+      val frontImmJ = (expSign.?(0x7ff.B(11), 0.B(11)) ## expBits.bits(31, 31) ## expBits.bits(19, 12) ## expBits.bits(20, 20) ## expBits.bits(30, 21) ## 0.B(1)).asUInt
+      val frontPcOffset = (expOpcode === 0x6f.B(7)).?(frontImmJ, frontImmB)
+      val frontSeqU32 = (0.B(29) ## length.asBits).asUInt
+      (sumEquals(pc, frontPcOffset, predTarget), sumEquals(pc, frontSeqU32, predTarget))
   private def triggerActions(p: Parameters, csr: Interface[CsrIO], x: Referable[Instruction],
       xValid: Referable[Bool], xInjected: Referable[Bool], xUser: Referable[Bool], debugAccess: Referable[Bool],
       mValid: Referable[Bool], eligibleInterrupt: Referable[Bool], sleeping: Referable[Bool],
@@ -46,16 +114,17 @@ object DitDahE2 extends Generator[Parameters, CoreLayers, CoreIO, CoreProbe]:
       debug := csr.trigger.get.debugAction
     (matched, native, debug)
   private def driveTrap(csr: Interface[CsrIO], io: Interface[CoreIO], m: Referable[Completion],
+      mCsrAddress: Referable[UInt], mCsrOperation: Referable[UInt], mCsrWrite: Referable[Bool],
       complete: Referable[Bool], failed: Referable[Bool], trap: Referable[Bool],
       interrupt: Referable[Bool], returning: Referable[Bool], debugBreakpoint: Referable[Bool],
       architecturalPc: Referable[UInt], interruptCause: Referable[UInt], finalCause: Referable[UInt],
       finalTval: Referable[UInt], coreReset: Referable[Reset], sleeping: Referable[Bool])
       (using Arena, Context, Block, InstanceContext): Unit =
-    csr.address := m.csrAddress
-    csr.operand := m.csrOperand
-    csr.operation := m.csrOperation
-    csr.writeRequested := m.csrWrite
-    val debugLocal = m.injected & m.csr & ((m.csrAddress === 0x7b0.U(12)) | (m.csrAddress === 0x7b1.U(12)))
+    csr.address := mCsrAddress
+    csr.operand := m.value
+    csr.operation := mCsrOperation
+    csr.writeRequested := mCsrWrite
+    val debugLocal = m.injected & m.csr & ((mCsrAddress === 0x7b0.U(12)) | (mCsrAddress === 0x7b1.U(12)))
     csr.commit := complete & m.csr & !failed & !debugLocal
     csr.trap := trap | interrupt
     csr.trapPc := interrupt.?(architecturalPc, m.instruction.pc)
@@ -76,10 +145,15 @@ object DitDahE2 extends Generator[Parameters, CoreLayers, CoreIO, CoreProbe]:
   private def injectExecution(debug: Interface[DebugHartIO], io: Interface[CoreIO],
       x: Reg[Instruction], xValid: Reg[Bool], xUser: Reg[Bool],
       xInjected: Reg[Bool], xSequence: Reg[UInt], xTruncated: Reg[Bool],
-      xDecoded: Reg[UInt], xEncodingLegal: Reg[Bool],
+      xDecoded: Reg[UInt], xEncodingLegal: Reg[Bool], xA: Reg[UInt], xB: Reg[UInt],
+      xFwdM1: Reg[Bool], xFwdM2: Reg[Bool],
       frontWord: Wire[UInt], frontLength: Wire[UInt],
       expanded: Referable[UInt], expansionLegal: Referable[Bool],
-      m: Referable[Completion], mValid: Referable[Bool], complete: Referable[Bool], failed: Referable[Bool],
+      nextXA: Referable[UInt], nextXB: Referable[UInt],
+      expUsesRs1: Referable[Bool], expUsesRs2: Referable[Bool],
+      m: Referable[Completion], mValid: Referable[Bool],
+      mCsrAddress: Referable[UInt], mCsrOperation: Referable[UInt], mCsrWrite: Referable[Bool],
+      complete: Referable[Bool], failed: Referable[Bool],
       actualWriteback: Referable[Bool], writeback: Referable[UInt], debugLocalSelected: Referable[Bool],
       debugStop: Referable[Bool], debugResume: Referable[Bool], coreReset: Referable[Reset])
       (using Arena, Context, Block, InstanceContext): Unit =
@@ -89,11 +163,11 @@ object DitDahE2 extends Generator[Parameters, CoreLayers, CoreIO, CoreProbe]:
     debug.core.injectionDone.sequence := m.injectedSequence
     debug.core.injectionDone.fault := complete & failed & m.injected
     debug.core.injectionDone.ebreak := complete & m.injectedBreak & !failed
-    debug.core.localCsr.address := m.csrAddress
-    debug.core.localCsr.operand := m.csrOperand
-    debug.core.localCsr.operation := m.csrOperation
-    debug.core.localCsr.writeRequested := m.csrWrite
-    debug.core.localCsr.commit := complete & debugLocalSelected & m.csrWrite & !failed
+    debug.core.localCsr.address := mCsrAddress
+    debug.core.localCsr.operand := m.value
+    debug.core.localCsr.operation := mCsrOperation
+    debug.core.localCsr.writeRequested := mCsrWrite
+    debug.core.localCsr.commit := complete & debugLocalSelected & mCsrWrite & !failed
     io.debugExecution.get.valid := complete & m.injected & !coreReset.asBool
     io.debugExecution.get.sequence := m.injectedSequence
     io.debugExecution.get.pc := m.instruction.pc
@@ -124,6 +198,10 @@ object DitDahE2 extends Generator[Parameters, CoreLayers, CoreIO, CoreProbe]:
       xTruncated := debug.core.injection.bits.truncated
       xDecoded := expanded
       xEncodingLegal := expansionLegal
+      when(expUsesRs1) { xA := nextXA }
+      when(expUsesRs2) { xB := nextXB }
+      xFwdM1 := false.B
+      xFwdM2 := false.B
     }
 
   private def debugBackend(debug: Interface[DebugHartIO], csr: Interface[CsrIO], io: Interface[CoreIO],
@@ -165,6 +243,20 @@ object DitDahE2 extends Generator[Parameters, CoreLayers, CoreIO, CoreProbe]:
       programData.response.valid := false.B
     }
 
+  private def alignStoreData(data: Referable[UInt], lane: Referable[UInt])
+      (using Arena, Context, Block, InstanceContext): Referable[UInt] =
+    val b0 = data.asBits.bits(7, 0)
+    val b1 = data.asBits.bits(15, 8)
+    val b2 = data.asBits.bits(23, 16)
+    val b3 = data.asBits.bits(31, 24)
+    val l0 = lane.asBits.bit(0)
+    val l1 = lane.asBits.bit(1)
+    val out0 = (l1 | l0).?(0.B(8), b0)
+    val out1 = l1.?(0.B(8), l0.?(b0, b1))
+    val out2 = l1.?(l0.?(0.B(8), b0), l0.?(b1, b2))
+    val out3 = l1.?(l0.?(b0, b1), l0.?(b2, b3))
+    (out3 ## out2 ## out1 ## out0).asUInt
+
   private def issueOrdinary(p: Parameters, port: Wire[MemoryPort], advance: Referable[Bool],
       load: Referable[Bool], store: Referable[Bool], fault: Referable[Bool],
       address: Referable[UInt], data: Referable[UInt], size: Referable[UInt])
@@ -175,14 +267,13 @@ object DitDahE2 extends Generator[Parameters, CoreLayers, CoreIO, CoreProbe]:
       // Only the advancing owner may offer, after older faults resolve.
       val offer = advance & (load | store) & !fault
       val lane = address.asBits.bits(1, 0).asUInt
-      val shift = (address.asBits.bits(1, 0) ## 0.B(3)).asUInt
       val mask = (size === 0.U(2)).?(1.U(4), (size === 1.U(2)).?(3.U(4), 15.U(4)))
       when(offer) {
         port.request.valid := true.B
         port.request.bits.address := address
         port.request.bits.machine := true.B
         port.request.bits.write := store
-        port.request.bits.data := (data << shift).asBits.bits(31, 0).asUInt
+        port.request.bits.data := store.?(alignStoreData(data, lane), 0.U(32))
         port.request.bits.mask := store.?((mask << lane).asBits.bits(3, 0).asUInt, 0.U(4))
         port.request.bits.size := size
         port.request.bits.operation := 0.U(4)
@@ -256,8 +347,15 @@ object DitDahE2 extends Generator[Parameters, CoreLayers, CoreIO, CoreProbe]:
     else io.instruction :<>= fetch.io.memory
     val xValid = RegInit(false.B)
     val x = Reg(new Instruction)
+    val xFaultSecondHalf = Reg(Bool())
     val xDecoded = Reg(UInt(32))
     val xEncodingLegal = Reg(Bool())
+    val xA = Reg(UInt(32))
+    val xB = Reg(UInt(32))
+    val xFwdM1 = RegInit(false.B)
+    val xFwdM2 = RegInit(false.B)
+    val xPredPcMatch = RegInit(false.B)
+    val xPredSeqMatch = RegInit(false.B)
     val xUser = RegInit(false.B)
     val xInjected = RegInit(false.B)
     val xSequence = RegInit(0.U(3))
@@ -268,7 +366,9 @@ object DitDahE2 extends Generator[Parameters, CoreLayers, CoreIO, CoreProbe]:
     val architecturalPc = RegInit(BigInt(p.resetVector).U(32))
     val sleeping = RegInit(false.B)
     val registers = Seq.fill(31)(RegInit(0.U(32)))
-    val retirementOrder = RegInit(0.U(64))
+    val retirementOrderLo = RegInit(0.U(32))
+    val retirementOrderHi = RegInit(0.U(32))
+    val retirementOrder = (retirementOrderHi.asBits ## retirementOrderLo.asBits).asUInt
     val handlerPending = RegInit(false.B)
 
     val localWake = csr.io.interruptPending =/= 0.U(12)
@@ -290,18 +390,24 @@ object DitDahE2 extends Generator[Parameters, CoreLayers, CoreIO, CoreProbe]:
     programData.request.bits.machine := csr.io.dataMachine
     programData.request.bits.write := m.store
     val lane = memoryAddress.asBits.bits(1, 0).asUInt
-    val shift = (memoryAddress.asBits.bits(1, 0) ## 0.B(3)).asUInt
-    val retiringStoreData = (m.storeData << shift).asBits.bits(31, 0).asUInt
-    programData.request.bits.data := retiringStoreData
+    val retiringStoreData = alignStoreData(m.value, lane)
+    programData.request.bits.data := m.store.?(retiringStoreData, 0.U(32))
     val mask = (m.size === 0.U(2)).?(1.U(4), (m.size === 1.U(2)).?(3.U(4), 15.U(4)))
     programData.request.bits.mask := m.store.?((mask << lane).asBits.bits(3, 0).asUInt, 0.U(4))
     programData.request.bits.size := m.size
     programData.request.bits.operation := m.atomicOperation
     programData.response.ready := mValid & memory & sent
     val response = programData.response.valid & programData.response.ready
-    val debugLocalSelected = m.injected & m.csr & ((m.csrAddress === 0x7b0.U(12)) | (m.csrAddress === 0x7b1.U(12)))
+    // CSR instructions are always 32-bit; derive fields from m.instruction.word when m.csr is set.
+    val mWordBits = m.instruction.word.asBits
+    val mCsrAddress = m.csr.?(mWordBits.bits(31, 20).asUInt, 0.U(12))
+    val mCsrOpBits = mWordBits.bits(13, 12)
+    val mCsrOperation = m.csr.?(mCsrOpBits.asUInt, 0.U(2))
+    val mCsrWrite = m.csr & ((mCsrOpBits === 1.B(2)) | (mWordBits.bits(19, 15) =/= 0.B(5)))
+    val mCsrRead = m.csr & ((mCsrOpBits =/= 1.B(2)) | (mWordBits.bits(11, 7) =/= 0.B(5)))
+    val debugLocalSelected = m.injected & m.csr & ((mCsrAddress === 0x7b0.U(12)) | (mCsrAddress === 0x7b1.U(12)))
     val csrError = m.csr & csr.io.illegal & !debugLocalSelected
-    val protectionUpdate = mValid & m.csr & m.csrWrite & csr.io.protectionSelected & !csrError & !m.trap
+    val protectionUpdate = mValid & m.csr & mCsrWrite & csr.io.protectionSelected & !csrError & !m.trap
     val synchronize = m.fenceI | protectionUpdate
     val synchronizing = mValid & synchronize & !m.trap
     val complete = mValid & (m.trap | denied | (!memory & (!synchronize | fetch.io.idle)) | response)
@@ -315,25 +421,18 @@ object DitDahE2 extends Generator[Parameters, CoreLayers, CoreIO, CoreProbe]:
     val (triggerMatched, triggerNative, triggerDebug) = triggerActions(p, csr.io, x, xValid, xInjected, xUser,
       debugAccess, mValid, triggerInterrupt, sleeping, debugResume, trap, interrupt, returning)
     if p.enableA then
-      val permissionWrite = complete & m.csr & m.csrWrite & !failed &
-        (csr.io.protectionSelected | (m.csrAddress === 0x300.U(12)))
+      val permissionWrite = complete & m.csr & mCsrWrite & !failed &
+        (csr.io.protectionSelected | (mCsrAddress === 0x300.U(12)))
       io.reservationClear.get := io.reset.reset.asBool | systemReset | trap | interrupt | returning |
         permissionWrite | debugEntry | debugResume
       io.dataDebug.get := debugDataOwner
-    val finalCause = m.trap.?(m.cause, csrError.?(2.U(32), m.store.?(7.U(32), 5.U(32))))
+    val finalCause = m.trap.?((0.B(28) ## m.cause.asBits).asUInt, csrError.?(2.U(32), m.store.?(7.U(32), 5.U(32))))
     val finalTval = if !p.protectedMode && !p.enableDebug && !p.enableA then m.tval
       else (m.trap | csrError).?(m.tval, m.address)
-    driveTrap(csr.io, io, m, complete, failed, trap, interrupt, returning, debugBreakpoint,
+    driveTrap(csr.io, io, m, mCsrAddress, mCsrOperation, mCsrWrite, complete, failed, trap, interrupt, returning, debugBreakpoint,
       architecturalPc, interruptCause, finalCause, finalTval, coreReset, sleeping)
-    val loaded = (programData.response.bits.data >> shift).asBits
-    val loadValue = Wire(UInt(32))
-    loadValue := loaded.asUInt
-    when(m.size === 0.U(2)) {
-      loadValue := ((loaded.bit(7) & !m.unsignedLoad).?(0xffffff.B(24), 0.B(24)) ## loaded.bits(7, 0)).asUInt
-    }
-    when(m.size === 1.U(2)) {
-      loadValue := ((loaded.bit(15) & !m.unsignedLoad).?(0xffff.B(16), 0.B(16)) ## loaded.bits(15, 0)).asUInt
-    }
+    // Flat byte-lane load extraction keeps response-to-forward delay minimal.
+    val loadValue = extractLoad(programData.response.bits.data, lane, m.size, m.unsignedLoad)
     val writeback = m.csr.?(debugLocalSelected.?(debugLocalRead, csr.io.readData), m.load.?(loadValue, m.value))
     val actualWriteback = complete & !debugBreakpoint & !failed & m.writes & (m.rd =/= 0.U(5)) & !coreReset.asBool
     io.retire.valid := complete & !debugBreakpoint & !coreReset.asBool & !m.injected
@@ -346,8 +445,7 @@ object DitDahE2 extends Generator[Parameters, CoreLayers, CoreIO, CoreProbe]:
     io.retire.value := io.retire.writes.?(writeback, 0.U(32))
     io.retire.trap := trap
     io.retire.cause := finalCause
-    io.retire.tval := (if !p.protectedMode && !p.enableDebug && !p.enableA then
-      (m.trap | csrError).?(m.tval, m.address) else finalTval)
+    io.retire.tval := finalTval
     observeRetirement(() => {
       io.retire.order := retirementOrder
       io.retire.length := m.instruction.length
@@ -355,30 +453,30 @@ object DitDahE2 extends Generator[Parameters, CoreLayers, CoreIO, CoreProbe]:
         (m.instruction.length === 2.U(3)).?((0.B(16) ## m.instruction.word.asBits.bits(15, 0)).asUInt, m.instruction.word))
       io.retire.intr := handlerPending
       io.retire.rs1 := m.rs1
-      io.retire.rs1Data := m.rs1Data
+      io.retire.rs1Data := (m.rs1 =/= 0.U(5)).?(m.rs1Data, 0.U(32))
       io.retire.rs2 := m.rs2
-      io.retire.rs2Data := m.rs2Data
+      io.retire.rs2Data := (m.rs2 =/= 0.U(5)).?(m.rs2Data, 0.U(32))
       val accessFault = trap & ((finalCause === 1.U(32)) | (finalCause === 5.U(32)) | (finalCause === 7.U(32)))
       val fetchFault = trap & (finalCause === 1.U(32))
       val accessMask = (mask << lane).asBits.bits(3, 0).asUInt
       val conditionalStore = m.atomicOperation === 2.U(4)
       val atomicModify = m.atomicOperation >= 3.U(4)
       val successfulStore = m.store & !failed & (!conditionalStore | (programData.response.bits.data === 0.U(32)))
-      io.retire.memoryAddress := (memory & !m.instruction.fault).?((m.address.asBits.bits(31, 2) ## 0.B(2)).asUInt, 0.U(32))
+      io.retire.memoryAddress := (memory & !m.instruction.fault).?((memoryAddress.asBits.bits(31, 2) ## 0.B(2)).asUInt, 0.U(32))
       io.retire.memoryReadMask := (memory & m.load & !conditionalStore & !failed).?(accessMask, 0.U(4))
       io.retire.memoryWriteMask := (successfulStore & !atomicModify).?(accessMask, 0.U(4))
       io.retire.memoryReadData := (io.retire.memoryReadMask =/= 0.U(4)).?(programData.response.bits.data, 0.U(32))
       io.retire.memoryWriteData := (memory & m.store & !failed).?(retiringStoreData, 0.U(32))
       io.retire.memoryOperation := (memory & !m.instruction.fault).?(m.atomicOperation, 0.U(4))
       io.retire.memoryResponse := response.?(programData.response.bits.data, 0.U(32))
-      io.retire.memoryOperand := (memory & !m.instruction.fault & (m.atomicOperation =/= 0.U(4))).?(m.storeData, 0.U(32))
+      io.retire.memoryOperand := (memory & !m.instruction.fault & (m.atomicOperation =/= 0.U(4))).?(m.value, 0.U(32))
       io.retire.memoryFault := accessFault
       io.retire.faultReadMask := (accessFault & !fetchFault & m.load & !conditionalStore).?(accessMask, 0.U(4))
       io.retire.faultWriteMask := (accessFault & !fetchFault & m.store).?(accessMask, 0.U(4))
       io.retire.misa := csr.io.misa
       io.retire.csr.valid := m.csr & !failed
-      io.retire.csr.address := m.csrAddress
-      io.retire.csr.readMask := (m.csr & m.csrRead & !failed).?(0xffffffffL.U(32), 0.U(32))
+      io.retire.csr.address := mCsrAddress
+      io.retire.csr.readMask := (m.csr & mCsrRead & !failed).?(0xffffffffL.U(32), 0.U(32))
       io.retire.csr.writeMask := (m.csr & !failed).?(csr.io.writeMask, 0.U(32))
       io.retire.csr.readData := csr.io.readData
       io.retire.csr.writeData := csr.io.writtenData
@@ -390,7 +488,10 @@ object DitDahE2 extends Generator[Parameters, CoreLayers, CoreIO, CoreProbe]:
       io.retire.csrInstret :<= csr.io.instretTrace
       io.retire.csrTime := io.timeValue
       when(io.retire.valid) {
-        retirementOrder := (retirementOrder + 1.U(64)).asBits.bits(63, 0).asUInt
+        retirementOrderLo := (retirementOrderLo + 1.U(32)).asBits.bits(31, 0).asUInt
+        when(retirementOrderLo === 0xffffffffL.U(32)) {
+          retirementOrderHi := (retirementOrderHi + 1.U(32)).asBits.bits(31, 0).asUInt
+        }
         handlerPending := false.B
       }
       when(trap | interrupt) { handlerPending := true.B }
@@ -415,6 +516,17 @@ object DitDahE2 extends Generator[Parameters, CoreLayers, CoreIO, CoreProbe]:
       val short = frontLength === 2.U(3)
       expanded := short.?(compressed.io.instruction, frontWord)
       expansionLegal := short.?(compressed.io.legal, frontWord.asBits.bits(4, 0) =/= 31.B(5))
+    // Decode source registers directly from raw words so RF reads bypass compressed legality.
+    val expBits = expanded.asBits
+    val expOpcode = expBits.bits(6, 0)
+    val (frontRs1, frontRs2) = decodeFrontRs(p, frontWord, frontLength)
+    val expUsesRs1 = (expOpcode =/= 0x37.B(7)) & (expOpcode =/= 0x17.B(7)) & (expOpcode =/= 0x6f.B(7)) &
+      (expOpcode =/= 0x0f.B(7)) & !((expOpcode === 0x73.B(7)) & expBits.bit(14))
+    val expUsesRs2 = (expOpcode === 0x33.B(7)) | (expOpcode === 0x23.B(7)) |
+      (expOpcode === 0x63.B(7)) | (expOpcode === 0x2f.B(7))
+    val (rf1, rf2) = readRegisters(registers, frontRs1, frontRs2)
+    val nextXA = (actualWriteback & (frontRs1 === m.rd)).?(writeback, rf1)
+    val nextXB = (actualWriteback & (frontRs2 === m.rd)).?(writeback, rf2)
     val decoded = if p.enableC then xDecoded else x.word
     val encodingLegal = if p.enableC then xEncodingLegal else true.B
     val rawInstruction = if p.enableC then (x.length === 2.U(3)).?(
@@ -470,21 +582,23 @@ object DitDahE2 extends Generator[Parameters, CoreLayers, CoreIO, CoreProbe]:
     val legal = encodingLegal & (isImmediate | isRegister | isMultiplyDivide | isBit | isAtomic | isLui | isAuipc | isLoad | isStore | isBranch | isJal | isJalr | isBreak | isCall | isFence | isFenceI | isCsr | isMret | isWfi)
     val use1 = isImmediate | isRegister | isMultiplyDivide | isBit | isAtomic | isLoad | isStore | isBranch | isJalr | (isCsr & !funct3.bit(2))
     val use2 = isRegister | isMultiplyDivide | bitUsesRs2 | (isAtomic & !isLr) | isStore | isBranch
+    val producer = mValid & m.writes & (m.rd =/= 0.U(5)) & !m.trap
+    val rawMatch1 = xFwdM1 & mValid & !m.trap
+    val rawMatch2 = xFwdM2 & mValid & !m.trap
+    val match1 = rawMatch1 & use1
+    val match2 = rawMatch2 & use2
+    val returnedLoad = if !p.protectedMode && !p.enableDebug && !p.enableA then
+      m.load & response & !programData.response.bits.fault else false.B
+    val fwdAlu1 = rawMatch1 & !m.load
+    val fwdAlu2 = rawMatch2 & !m.load
+    val fwdLoad1 = rawMatch1 & returnedLoad
+    val fwdLoad2 = rawMatch2 & returnedLoad
+    val aBase = fwdAlu1.?(m.value, xA)
+    val bBase = fwdAlu2.?(m.value, xB)
     val a = Wire(UInt(32))
     val b = Wire(UInt(32))
-    a := 0.U(32)
-    b := 0.U(32)
-    for i <- 1 to 31 do
-      when(rs1 === i.U(5)) { a := registers(i - 1) }
-      when(rs2 === i.U(5)) { b := registers(i - 1) }
-    val producer = mValid & m.writes & (m.rd =/= 0.U(5)) & !m.trap
-    val match1 = producer & use1 & (rs1 === m.rd)
-    val match2 = producer & use2 & (rs2 === m.rd)
-    val returnedLoad = if !p.protectedMode && !p.enableDebug && !p.enableA then
-      m.load & response & !failed else false.B
-    val forwardedValue = returnedLoad.?(loadValue, m.value)
-    when(match1 & (!m.load | returnedLoad)) { a := forwardedValue }
-    when(match2 & (!m.load | returnedLoad)) { b := forwardedValue }
+    a := fwdLoad1.?(loadValue, aBase)
+    b := fwdLoad2.?(loadValue, bBase)
     if p.enableZba || p.enableZbb || p.enableZbs then
       val bit = BitOperations.instantiate(BitParameters(p.enableZba, p.enableZbb, p.enableZbs))
       bit.io.word := decoded
@@ -495,11 +609,13 @@ object DitDahE2 extends Generator[Parameters, CoreLayers, CoreIO, CoreProbe]:
       bitValue := bit.io.result
     val loadUse = m.load & (match1 | match2) & !returnedLoad
     val serialM = mValid & (m.csr | m.mret | m.wfi | m.fenceI)
+    // CSR errors only occur when m.csr is set, which serialM already blocks.
+    val nonCsrTrap = complete & (m.trap | denied | (response & programData.response.bits.fault)) & !m.injected
     val arithmeticReady = Wire(Bool())
     val arithmeticValue = Wire(UInt(32))
     arithmeticReady := true.B
     arithmeticValue := 0.U(32)
-    val advance = triggerNative | (xValid & (!mValid | complete) & !loadUse & !trap & !serialM &
+    val advance = triggerNative | (xValid & (!mValid | complete) & !loadUse & !nonCsrTrap & !serialM &
       (!(isCsr | isMret | isWfi | isFenceI) | !mValid) & !eligibleInterrupt & !sleeping &
       (!isMultiplyDivide | x.fault | arithmeticReady) & (!debugStop | xInjected) & !triggerMatched)
     io.mulDiv.start := false.B
@@ -516,10 +632,11 @@ object DitDahE2 extends Generator[Parameters, CoreLayers, CoreIO, CoreProbe]:
         multiplyDivide.io.reset := coreReset
         multiplyDivide.io.cancel := trap | interrupt | (debugStop & !debugInjectionActive)
         multiplyDivide.io.request.valid := xValid & isMultiplyDivide & !arithmeticPending &
-          !loadUse & !serialM & !trap & !eligibleInterrupt & !sleeping & !x.fault & (!debugStop | xInjected) & !triggerMatched
+          !loadUse & !serialM & !nonCsrTrap & !eligibleInterrupt & !sleeping & !x.fault & (!debugStop | xInjected) & !triggerMatched
+        val mulOperandEnable = !arithmeticPending & isMultiplyDivide & xValid
         multiplyDivide.io.request.bits.operation := funct3.asUInt
-        multiplyDivide.io.request.bits.left := a
-        multiplyDivide.io.request.bits.right := b
+        multiplyDivide.io.request.bits.left := mulOperandEnable.?(a, 0.U(32))
+        multiplyDivide.io.request.bits.right := mulOperandEnable.?(b, 0.U(32))
         multiplyDivide.io.response.ready := advance & isMultiplyDivide
         val started = multiplyDivide.io.request.valid & multiplyDivide.io.request.ready
         val finished = multiplyDivide.io.response.valid & multiplyDivide.io.response.ready
@@ -544,19 +661,28 @@ object DitDahE2 extends Generator[Parameters, CoreLayers, CoreIO, CoreProbe]:
     val immB = (sign.?(0x7ffff.B(19), 0.B(19)) ## bits.bits(31, 31) ## bits.bits(7, 7) ## bits.bits(30, 25) ## bits.bits(11, 8) ## 0.B(1)).asUInt
     val immJ = (sign.?(0x7ff.B(11), 0.B(11)) ## bits.bits(31, 31) ## bits.bits(19, 12) ## bits.bits(20, 20) ## bits.bits(30, 21) ## 0.B(1)).asUInt
     val sequential = (x.pc + x.length).asBits.bits(31, 0).asUInt
-    val pcAddress = isBranch | isJal | isAuipc
-    val addressOffset = pcAddress.?(isAuipc.?((bits.bits(31, 12) ## 0.B(12)).asUInt,
-      isJal.?(immJ, immB)), isStore.?(immS, immI))
-    val addressSum = (pcAddress.?(x.pc, a) + addressOffset).asBits.bits(31, 0).asUInt
-    val address = isAtomic.?(a, addressSum)
-    val compare = Wire(Bool())
-    compare := a === b
-    when(funct3.bits(2, 1) === 2.B(2)) { compare := a.asBits.asSInt < b.asBits.asSInt }
-    when(funct3.bits(2, 1) === 3.B(2)) { compare := a < b }
+    // Separate PC-relative and register-relative adders keep branch targets off the forwarding cone.
+    val pcOffset = isAuipc.?((bits.bits(31, 12) ## 0.B(12)).asUInt, isJal.?(immJ, immB))
+    val pcTarget = (x.pc + pcOffset).asBits.bits(31, 0).asUInt
+    val regOffset = isStore.?(immS, immI)
+    val regTarget = (a + regOffset).asBits.bits(31, 0).asUInt
+    val address = isAtomic.?(a, regTarget)
+    // Shared 33-bit adder/subtractor for ALU ADD/SUB/SLT/SLTU and branch comparisons.
+    val usesRegRhs = isRegister | isBranch
+    val aluRhsBase = usesRegRhs.?(bBase, immI)
+    val aluRhs = (fwdLoad2 & usesRegRhs).?(loadValue, aluRhsBase)
+    val aluSub = isBranch | (isRegister & (funct3 === 0.B(3)) & bits.bit(30)) |
+      (funct3 === 2.B(3)) | (funct3 === 3.B(3))
+    val aluOpB = aluSub.?(~aluRhs.asBits, aluRhs.asBits)
+    val aluSum33 = ((0.B(1) ## a.asBits).asUInt + (0.B(1) ## aluOpB).asUInt + aluSub.?(1.U(33), 0.U(33))).asBits
+    val addSubtract = aluSum33.bits(31, 0).asUInt
+    val unsignedLess = !aluSum33.bit(32)
+    val signedLess = (a.asBits.bit(31) ^ aluRhs.asBits.bit(31)) ^ unsignedLess
+    val ltCompare = unsignedLess ^ (!funct3.bit(1) & (a.asBits.bit(31) ^ b.asBits.bit(31)))
+    val compare = funct3.bit(2).?(ltCompare, a === b)
     val branchTaken = compare ^ funct3.bit(0)
     val jump = isJal | isJalr | (isBranch & branchTaken)
-    val relative = addressSum
-    val target = isJalr.?((address.asBits.bits(31, 1) ## 0.B(1)).asUInt, relative)
+    val target = isJalr.?((regTarget.asBits.bits(31, 1) ## 0.B(1)).asUInt, pcTarget)
     val badTarget = jump & (if p.enableC then target.asBits.bit(0) else target.asBits.bits(1, 0) =/= 0.B(2))
     val size = funct3.bits(1, 0).asUInt
     val badData = (isLoad | isStore | isAtomic) & (
@@ -566,19 +692,21 @@ object DitDahE2 extends Generator[Parameters, CoreLayers, CoreIO, CoreProbe]:
     val systemFault = (isMret & xUser) | (isWfi & csr.io.wfiIllegal & !xInjected)
     val fault = triggerNative | x.fault | xTruncated | injectedControl | !legal |
       (isBreak & !xInjected & !isDebugBreak) | isCall | badTarget | badData | systemFault
-    val cause = Wire(UInt(32))
+    // A second-half fetch fault only occurs on crossing 4-byte instructions (pc[1]=1, length=4).
+    val xFaultAddress = xFaultSecondHalf.?((sequential.asBits.bits(31, 2) ## 0.B(1) ## x.pc.asBits.bits(0, 0)).asUInt, x.pc)
+    val cause = Wire(UInt(4))
     val tval = Wire(UInt(32))
-    cause := 2.U(32)
+    cause := 2.U(4)
     tval := rawInstruction
     when(isBreak) { cause := 3.U(4); tval := x.pc }
-    when(isCall) { cause := xUser.?(8.U(32), 11.U(32)); tval := 0.U(32) }
-    when(badData) { cause := (isStore | (isAtomic & !isLr)).?(6.U(32), 4.U(32)); tval := address }
-    when(badTarget) { cause := 0.U(32); tval := target }
-    when(x.fault) { cause := 1.U(32); tval := x.faultAddress }
+    when(isCall) { cause := xUser.?(8.U(4), 11.U(4)); tval := 0.U(32) }
+    when(badData) { cause := (isStore | (isAtomic & !isLr)).?(6.U(4), 4.U(4)); tval := address }
+    when(badTarget) { cause := 0.U(4); tval := target }
+    when(x.fault) { cause := 1.U(4); tval := xFaultAddress }
     when(triggerNative) { cause := 3.U(4); tval := x.pc }
     val xDataAccepted = issueExecution(() => {
       if !p.protectedMode && !p.enableDebug && !p.enableA then
-        val memoryEligible = xValid & (!mValid | complete) & !loadUse & !trap & !serialM &
+        val memoryEligible = xValid & (!mValid | complete) & !loadUse & !nonCsrTrap & !serialM &
           !eligibleInterrupt & !sleeping & !triggerMatched & !triggerNative
         val memoryFault = x.fault | xTruncated | !encodingLegal | badData
         issueOrdinary(p, programData, memoryEligible, isLoad, isStore, memoryFault, address, b, size)
@@ -586,27 +714,30 @@ object DitDahE2 extends Generator[Parameters, CoreLayers, CoreIO, CoreProbe]:
     })
     val csrOperand = funct3.bit(2).?((0.B(27) ## bits.bits(19, 15)).asUInt, a)
     val value = executeValue(() => {
-      val rhs = isRegister.?(b, immI)
-      val amount = rhs.asBits.bits(4, 0).asUInt
+      val amount = aluRhs.asBits.bits(4, 0).asUInt
       def gated(condition: Referable[Bool], result: Referable[UInt]): Referable[Bits] =
         condition.?(result, 0.U(32)).asBits
-      val addSubtract = (isRegister & bits.bit(30)).?(
-        (a - rhs).asBits.bits(31, 0).asUInt, (a + rhs).asBits.bits(31, 0).asUInt)
+      def reverse32(v: Referable[Bits]): Referable[Bits] =
+        (0 until 32).map[Referable[Bits]](idx => v.bits(idx, idx)).reduce(_ ## _)
+      val shiftLeft = funct3 === 1.B(3)
+      val shiftIn = shiftLeft.?(reverse32(a.asBits), a.asBits)
+      val shiftFill = !shiftLeft & bits.bit(30) & a.asBits.bit(31)
+      val shiftedRaw = ((shiftFill.asBits ## shiftIn).asSInt >> amount).asBits.bits(31, 0)
+      val shiftResult = shiftLeft.?(reverse32(shiftedRaw), shiftedRaw).asUInt
       val alu = Seq(
         gated(funct3 === 0.B(3), addSubtract),
-        gated(funct3 === 1.B(3), (a << amount).asBits.bits(31, 0).asUInt),
-        gated(funct3 === 2.B(3), (a.asBits.asSInt < rhs.asBits.asSInt).asBits.asUInt),
-        gated(funct3 === 3.B(3), (a < rhs).asBits.asUInt),
-        gated(funct3 === 4.B(3), (a.asBits ^ rhs.asBits).asUInt),
-        gated(funct3 === 5.B(3), bits.bit(30).?(
-          (a.asBits.asSInt >> amount).asBits.asUInt, a >> amount)),
-        gated(funct3 === 6.B(3), (a.asBits | rhs.asBits).asUInt),
-        gated(funct3 === 7.B(3), (a.asBits & rhs.asBits).asUInt)).reduce(_ | _).asUInt
+        gated(funct3 === 1.B(3), shiftResult),
+        gated(funct3 === 2.B(3), (0.B(31) ## signedLess.asBits).asUInt),
+        gated(funct3 === 3.B(3), (0.B(31) ## unsignedLess.asBits).asUInt),
+        gated(funct3 === 4.B(3), (a.asBits ^ aluRhs.asBits).asUInt),
+        gated(funct3 === 5.B(3), shiftResult),
+        gated(funct3 === 6.B(3), (a.asBits | aluRhs.asBits).asUInt),
+        gated(funct3 === 7.B(3), (a.asBits & aluRhs.asBits).asUInt)).reduce(_ | _).asUInt
       // Result overrides are disjoint; select them without a priority chain.
       Seq(
         gated(!(isLui | isAuipc | isJal | isJalr | isMultiplyDivide | isBit | isCsr | isLoad | isStore | isAtomic), alu),
         gated(isLui, (bits.bits(31, 12) ## 0.B(12)).asUInt),
-        gated(isAuipc, addressSum),
+        gated(isAuipc, pcTarget),
         gated(isJal | isJalr, sequential),
         gated(isMultiplyDivide, arithmeticValue),
         gated(isBit, bitValue),
@@ -616,8 +747,10 @@ object DitDahE2 extends Generator[Parameters, CoreLayers, CoreIO, CoreProbe]:
 
     val predicted = Wire(Bool())
     val predictionCorrection = Wire(Bool())
+    val predTarget = Wire(UInt(32))
     predicted := false.B
     predictionCorrection := false.B
+    predTarget := 0.U(32)
     fetch.io.predict := false.B
     fetch.io.predictedTarget := 0.U(32)
     connectPrediction(() => {
@@ -631,10 +764,15 @@ object DitDahE2 extends Generator[Parameters, CoreLayers, CoreIO, CoreProbe]:
         prediction.io.fetchAccepted := fetch.io.output.valid & fetch.io.output.ready
         prediction.io.learn := advance & isBranch & branchTaken & bits.bit(31) & !fault & !xInjected
         prediction.io.learnPc := x.pc
-        prediction.io.learnTarget := target
+        prediction.io.learnTarget := pcTarget
         prediction.io.learnMachine := !xUser
         prediction.io.executeAccepted := advance
-        prediction.io.executeNextPc := jump.?(target, sequential)
+        // Use F-stage pre-matched flags for PC-relative ops and regTarget for JALR.
+        val predTgt = prediction.io.target
+        predTarget := predTgt
+        val jalrTargetMatch = predTgt === (regTarget.asBits.bits(31, 1) ## 0.B(1)).asUInt
+        val predMatch = jump.?(isJalr.?(jalrTargetMatch, xPredPcMatch), xPredSeqMatch)
+        prediction.io.executeNextPc := predMatch.?(predTgt, (predTgt.asBits ^ 1.B(32)).asUInt)
         prediction.io.clear := trap | interrupt | returning | waiting | waking | synchronized |
           synchronizing | debugStop | debugResume | (advance & isFenceI)
         fetch.io.predict := prediction.io.predict
@@ -643,16 +781,35 @@ object DitDahE2 extends Generator[Parameters, CoreLayers, CoreIO, CoreProbe]:
         predictionCorrection := prediction.io.correction
     })
     val branchRedirect = advance & !fault & ((jump & !predicted) | predictionCorrection)
-    val redirect = trap | interrupt | returning | waiting | waking | synchronized | branchRedirect | debugResume
+    val otherRedirect = trap | interrupt | returning | waiting | waking | synchronized | debugResume
+    val redirect = otherRedirect | branchRedirect
+    val xNextPc = jump.?(target, sequential)
+    val nonBranchTarget = debugResume.?(debugResumePc, (trap | interrupt).?(csr.io.trapTarget,
+      returning.?(csr.io.returnPc, (waiting | synchronized).?(m.nextPc, architecturalPc))))
     fetch.io.redirect := redirect
     fetch.io.redirectRequest := branchRedirect
-    fetch.io.target := debugResume.?(debugResumePc, (trap | interrupt).?(csr.io.trapTarget,
-      returning.?(csr.io.returnPc, (waiting | synchronized).?(m.nextPc, waking.?(architecturalPc, jump.?(target, sequential))))))
+    fetch.io.target := otherRedirect.?(nonBranchTarget, xNextPc)
     fetch.io.pause := trap | interrupt | sleeping | waiting | synchronizing | (advance & isFenceI & !fault) | debugStop
-    fetch.io.output.ready := (!xValid | advance) & !redirect & !sleeping & !eligibleInterrupt & !debugStop
+    // Fetch already gates output.valid and assemble with !flush (!redirect & !pause).
+    fetch.io.output.ready := (!xValid | advance) & !sleeping & !eligibleInterrupt & !debugStop
     io.status.redirect := redirect
+    val xRd = bits.bits(11, 7).asUInt
+    val xWrites = isImmediate | isRegister | isMultiplyDivide | isBit | isAtomic | isLui | isAuipc | isLoad | isJal | isJalr | isCsr
+    val xValueNeeded = (xWrites & !isLoad) | isStore | isAtomic | isCsr
+    val xUse1Valid = use1 & legal & !x.fault
+    val xUse2Valid = use2 & legal & !x.fault
+    val nextMProducer = advance.?(xWrites & (xRd =/= 0.U(5)), producer & !complete)
+    val nextMRd = advance.?(xRd, m.rd)
+    val nextXFwdM1 = nextMProducer & (frontRs1 === nextMRd)
+    val nextXFwdM2 = nextMProducer & (frontRs2 === nextMRd)
+    val (nextXPredPcMatch, nextXPredSeqMatch) = frontPredictionMatches(
+      p, expBits, expOpcode, fetch.io.output.bits.pc, fetch.io.output.bits.length, predTarget)
     updatePipeline(() => {
-      when(complete) { mValid := false.B }
+      when(complete) {
+        mValid := false.B
+        xFwdM1 := false.B
+        xFwdM2 := false.B
+      }
       when(programData.request.valid & programData.request.ready) { sent := true.B }
       when(advance) {
         xValid := false.B
@@ -660,45 +817,52 @@ object DitDahE2 extends Generator[Parameters, CoreLayers, CoreIO, CoreProbe]:
         sent := xDataAccepted
         m.instruction :<= x
         m.instruction.word := rawInstruction
-        m.rs1 := (use1 & legal & !x.fault).?(rs1, 0.U(5))
-        m.rs1Data := (use1 & legal & !x.fault).?(a, 0.U(32))
-        m.rs2 := (use2 & legal & !x.fault).?(rs2, 0.U(5))
-        m.rs2Data := (use2 & legal & !x.fault).?(b, 0.U(32))
+        m.rs1 := xUse1Valid.?(rs1, 0.U(5))
+        when(xUse1Valid & (rs1 =/= 0.U(5))) { m.rs1Data := a }
+        m.rs2 := xUse2Valid.?(rs2, 0.U(5))
+        when(xUse2Valid & (rs2 =/= 0.U(5))) { m.rs2Data := b }
         m.userMode := xUser
         m.debugBreak := isDebugBreak
         m.injected := xInjected
         m.injectedSequence := xSequence
         m.injectedBreak := xInjected & isBreak
-        m.nextPc := jump.?(target, sequential)
-        m.rd := bits.bits(11, 7).asUInt
-        m.writes := isImmediate | isRegister | isMultiplyDivide | isBit | isAtomic | isLui | isAuipc | isLoad | isJal | isJalr | isCsr
-        m.value := value
+        m.nextPc := xNextPc
+        m.rd := xRd
+        m.writes := xWrites
+        when(xValueNeeded) { m.value := value }
         m.load := isLoad | isAtomic
         m.store := isStore | (isAtomic & !isLr)
         m.atomicOperation := atomicOperation
-        m.address := address
-        m.storeData := value
+        if p.protectedMode || p.enableDebug || p.enableA then
+          when(isLoad | isStore | isAtomic) { m.address := address }
         m.size := size
         m.unsignedLoad := funct3.bit(2)
         m.csr := isCsr
-        m.csrAddress := bits.bits(31, 20).asUInt
-        m.csrOperation := funct3.bits(1, 0).asUInt
-        m.csrOperand := value
-        m.csrWrite := (funct3.bits(1, 0) === 1.B(2)) | (rs1 =/= 0.U(5))
-        m.csrRead := isCsr & ((funct3.bits(1, 0) =/= 1.B(2)) | (bits.bits(11, 7) =/= 0.B(5)))
         m.mret := isMret
         m.wfi := isWfi & !xInjected
         m.fenceI := isFenceI
         m.trap := fault
-        m.cause := cause
-        m.tval := (if !p.protectedMode && !p.enableDebug && !p.enableA then
-          (!fault & (isLoad | isStore)).?(address, tval) else tval)
+        when(fault) { m.cause := cause }
+        when(fault | isLoad | isStore | isAtomic | isCsr) {
+          m.tval := (if !p.protectedMode && !p.enableDebug && !p.enableA then
+            (!fault & (isLoad | isStore)).?(address, tval) else tval)
+        }
       }
+      when(xValid & !advance & actualWriteback & (rs1 === m.rd)) { xA := writeback }
+      when(xValid & !advance & actualWriteback & (rs2 === m.rd)) { xB := writeback }
       when(fetch.io.output.valid & fetch.io.output.ready) {
         xValid := true.B
         x :<= fetch.io.output.bits
+        xFaultSecondHalf := fetch.io.output.bits.faultAddress.asBits.bit(1) =/= fetch.io.output.bits.pc.asBits.bit(1)
         xDecoded := expanded
         xEncodingLegal := expansionLegal
+        when(expUsesRs1) { xA := nextXA }
+        when(expUsesRs2) { xB := nextXB }
+        xFwdM1 := nextXFwdM1
+        xFwdM2 := nextXFwdM2
+        if p.branchPrediction then
+          xPredPcMatch := nextXPredPcMatch
+          xPredSeqMatch := nextXPredSeqMatch
         xUser := csr.io.userMode
         xInjected := false.B
         xSequence := 0.U(3)
@@ -743,7 +907,8 @@ object DitDahE2 extends Generator[Parameters, CoreLayers, CoreIO, CoreProbe]:
         systemReset := debug.io.core.coreReset
         io.systemReset.get.reset := systemReset.asReset
         injectExecution(debug.io, io, x, xValid, xUser, xInjected, xSequence, xTruncated,
-          xDecoded, xEncodingLegal, frontWord, frontLength, expanded, expansionLegal, m, mValid,
+          xDecoded, xEncodingLegal, xA, xB, xFwdM1, xFwdM2, frontWord, frontLength, expanded, expansionLegal,
+          nextXA, nextXB, expUsesRs1, expUsesRs2, m, mValid, mCsrAddress, mCsrOperation, mCsrWrite,
           complete, failed, actualWriteback, writeback, debugLocalSelected, debugStop, debugResume, coreReset)
         debugBackend(debug.io, csr.io, io, registers, debugAccess, debugInjectionActive, debugDataOwner, programData)
     })

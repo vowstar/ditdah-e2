@@ -36,10 +36,9 @@ object MultiplyDivide extends Generator[Parameters, UnitLayers, MultiplyDivideIO
     val remainderNegative = Reg(Bool())
     val zeroDivisor = Reg(Bool())
     val product = Reg(UInt(64))
-    val multiplicand = Reg(UInt(64))
+    val multiplicand = Reg(UInt(32))
     val multiplier = Reg(UInt(32))
-    val dividend = multiplicand.asBits.bits(63, 32).asUInt
-    val divisor = multiplicand.asBits.bits(31, 0).asUInt
+    val divisor = multiplicand
     val quotient = multiplier
     val remainder = product.asBits.bits(32, 0).asUInt
 
@@ -48,6 +47,7 @@ object MultiplyDivide extends Generator[Parameters, UnitLayers, MultiplyDivideIO
     io.response.bits := value
     when(io.response.valid & io.response.ready) { valid := false.B }
 
+    val startFire = io.request.valid & io.request.ready
     val requested = io.request.bits.operation
     val leftSigned = (requested === 1.U(3)) | (requested === 2.U(3)) |
       (requested === 4.U(3)) | (requested === 6.U(3))
@@ -58,8 +58,13 @@ object MultiplyDivide extends Generator[Parameters, UnitLayers, MultiplyDivideIO
       (0.U(32) - io.request.bits.left).asBits.bits(31, 0).asUInt, io.request.bits.left)
     val rightMagnitude = rightNegative.?(
       (0.U(32) - io.request.bits.right).asBits.bits(31, 0).asUInt, io.request.bits.right)
+    val narrowMultiply = (requested === 0.U(3)) &
+      (io.request.bits.left.asBits.bits(31, 9) === 0.B(23)) &
+      (io.request.bits.right.asBits.bits(31, 9) === 0.B(23))
+    val smallProduct = io.request.bits.left.asBits.bits(8, 0).asUInt *
+      io.request.bits.right.asBits.bits(8, 0).asUInt
 
-    when(io.request.valid & io.request.ready) {
+    when(startFire) {
       active := true.B
       operation := requested
       iteration := 0.U(6)
@@ -67,37 +72,68 @@ object MultiplyDivide extends Generator[Parameters, UnitLayers, MultiplyDivideIO
       remainderNegative := leftNegative
       zeroDivisor := io.request.bits.right === 0.U(32)
       product := 0.U(64)
-      multiplicand := requested.asBits.bit(2).?(
-        (io.request.bits.left.asBits ## rightMagnitude.asBits).asUInt,
-        (0.B(32) ## rightMagnitude.asBits).asUInt)
+      multiplicand := rightMagnitude
       multiplier := leftMagnitude
-      val narrowMultiply = (requested === 0.U(3)) &
-        (io.request.bits.left.asBits.bits(31, 9) === 0.B(23)) &
-        (io.request.bits.right.asBits.bits(31, 9) === 0.B(23))
+      when(requested.asBits.bit(2) & (io.request.bits.right === 0.U(32))) {
+        value := io.request.bits.left
+      }
       when(narrowMultiply) {
         active := false.B
         valid := true.B
-        val smallProduct = io.request.bits.left.asBits.bits(8, 0).asUInt *
-          io.request.bits.right.asBits.bits(8, 0).asUInt
         value := (0.B(14) ## smallProduct.asBits).asUInt
       }
     }
 
+    // Right-shifting product accumulates a narrow partial product with one 36-bit adder.
     val multiplyBitsPerCycle = p.multiplyBitsPerCycle
-    val multiplyNext = (0 until multiplyBitsPerCycle).foldLeft[Referable[UInt]](product) { (sum, bit) =>
-      val shiftedMultiplicand = if bit == 0 then multiplicand
-        else (multiplicand.asBits.bits(63 - bit, 0) ## 0.B(bit)).asUInt
-      val term = multiplier.asBits.bit(bit).?(shiftedMultiplicand, 0.U(64))
-      (sum + term).asBits.bits(63, 0).asUInt
+    val ppW = 32 + multiplyBitsPerCycle
+    val partialProduct =
+      if multiplyBitsPerCycle == 1 then
+        multiplier.asBits.bit(0).?((0.B(1) ## multiplicand.asBits).asUInt, 0.U(33))
+      else
+        (multiplicand * multiplier.asBits.bits(multiplyBitsPerCycle - 1, 0).asUInt).asBits.bits(ppW - 1, 0).asUInt
+    val sumHigh = ((0.B(multiplyBitsPerCycle) ## product.asBits.bits(63, 32)).asUInt + partialProduct).asBits.bits(ppW - 1, 0)
+    val shiftedProduct = (sumHigh ## product.asBits.bits(31, multiplyBitsPerCycle)).asUInt
+    val stepShift = if multiplyBitsPerCycle == 4 then 2 else if multiplyBitsPerCycle == 2 then 1 else 0
+    val stepCount = 32 / multiplyBitsPerCycle
+    val stepBits = 5 - stepShift
+    val step = iteration.asBits.bits(4, stepShift)
+    val earlyMulLow = Wire(UInt(32))
+    earlyMulLow := shiftedProduct.asBits.bits(31, 0).asUInt
+    for k <- 0 until stepCount - 1 do
+      val sr = 32 - multiplyBitsPerCycle * (k + 1)
+      when(step === k.B(stepBits)) {
+        earlyMulLow := shiftedProduct.asBits.bits(31 + sr, sr).asUInt
+      }
+    val alignedLow = Wire(UInt(32))
+    val alignedHigh = Wire(UInt(32))
+    alignedLow := product.asBits.bits(31, 0).asUInt
+    alignedHigh := product.asBits.bits(63, 32).asUInt
+    when(!iteration.asBits.bit(5)) {
+      alignedLow := 0.U(32)
+      alignedHigh := 0.U(32)
+      for k <- 1 until stepCount do
+        val sr = 32 - multiplyBitsPerCycle * k
+        val hiBits = multiplyBitsPerCycle * k
+        when(step === k.B(stepBits)) {
+          alignedLow := product.asBits.bits(31 + sr, sr).asUInt
+          alignedHigh := (0.B(sr) ## product.asBits.bits(63, 64 - hiBits)).asUInt
+        }
     }
 
     val shifted = (remainder.asBits.bits(31, 0) ## quotient.asBits.bits(31, 31)).asUInt
     val extendedDivisor = (0.B(1) ## divisor.asBits).asUInt
-    val subtract = shifted >= extendedDivisor
-    val correctedProduct = negative.?(0.U(64) - product, product).asBits
-    val correctedQuotient = negative.?(0.U(32) - quotient, quotient).asBits.bits(31, 0).asUInt
+    val divDiff = ((0.B(1) ## shifted.asBits).asUInt - (0.B(1) ## extendedDivisor.asBits).asUInt).asBits
+    val subtract = !divDiff.bit(33)
+    // Share one 32-bit final negator across MULH (-product[63:32]) and DIV/REM.
     val remainderLow = remainder.asBits.bits(31, 0).asUInt
-    val correctedRemainder = remainderNegative.?(0.U(32) - remainderLow, remainderLow).asBits.bits(31, 0).asUInt
+    val divValue = operation.asBits.bit(1).?(remainderLow, quotient)
+    val divNegate = operation.asBits.bit(1).?(remainderNegative, negative)
+    val negSource = operation.asBits.bit(2).?(divValue, alignedHigh)
+    val negCarry = operation.asBits.bit(2) | (alignedLow === 0.U(32))
+    val negated32 = ((~negSource.asBits).asUInt + negCarry.?(1.U(32), 0.U(32))).asBits.bits(31, 0).asUInt
+    val correctedProductHigh = negative.?(negated32, alignedHigh)
+    val correctedDiv = divNegate.?(negated32, divValue)
 
     when(active) {
       val multiplyComplete = !operation.asBits.bit(2) & (multiplier === 0.U(32))
@@ -105,31 +141,27 @@ object MultiplyDivide extends Generator[Parameters, UnitLayers, MultiplyDivideIO
         val advance = operation.asBits.bit(2).?(1.U(6), multiplyBitsPerCycle.U(6))
         iteration := (iteration + advance).asBits.bits(5, 0).asUInt
         when(operation.asBits.bit(2)) {
-          val nextRemainder = subtract.?((shifted - extendedDivisor).asBits.bits(32, 0).asUInt, shifted)
+          val nextRemainder = subtract.?(divDiff.bits(32, 0).asUInt, shifted)
           product := (0.B(31) ## nextRemainder.asBits).asUInt
           multiplier := (quotient.asBits.bits(30, 0) ## subtract.asBits).asUInt
         }.otherwise {
-          when(multiplier.asBits.bits(multiplyBitsPerCycle - 1, 0).asUInt =/= 0.U(multiplyBitsPerCycle)) {
-            product := multiplyNext
-          }
-          multiplicand := (multiplicand.asBits.bits(63 - multiplyBitsPerCycle, 0) ## 0.B(multiplyBitsPerCycle)).asUInt
+          product := shiftedProduct
           multiplier := (0.B(multiplyBitsPerCycle) ## multiplier.asBits.bits(31, multiplyBitsPerCycle)).asUInt
           when((operation === 0.U(3)) &
             (multiplier.asBits.bits(31, multiplyBitsPerCycle).asUInt === 0.U(32 - multiplyBitsPerCycle))) {
             active := false.B
             valid := true.B
-            value := multiplyNext.asBits.bits(31, 0).asUInt
+            value := earlyMulLow
           }
         }
       }.otherwise {
         active := false.B
         valid := true.B
-        value := (operation === 0.U(3)).?(
-          product.asBits.bits(31, 0).asUInt, correctedProduct.bits(63, 32).asUInt)
+        value := (operation === 0.U(3)).?(alignedLow, correctedProductHigh)
         when(operation.asBits.bit(2)) {
-          value := operation.asBits.bit(1).?(
-            zeroDivisor.?(dividend, correctedRemainder),
-            zeroDivisor.?(0xffffffffL.U(32), correctedQuotient))
+          value := zeroDivisor.?(
+            operation.asBits.bit(1).?(value, 0xffffffffL.U(32)),
+            correctedDiv)
         }
       }
     }

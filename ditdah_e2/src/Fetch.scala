@@ -77,10 +77,19 @@ object Fetch extends Generator[Parameters, UnitLayers, FetchIO, UnitProbe]:
     }
     val space = !tailValid | release
     val nextTarget = io.redirect.?(io.target, io.predictedTarget)
-    val targetWord = (nextTarget.asBits.bits(31, 2) ## 0.B(2)).asUInt
-    val redirectOffer = ((io.redirect & io.redirectRequest & !io.pause) | predicted) & !held & (!outstanding | response)
-    val offer = (!held & !discardWords & (!outstanding | response) & space) | redirectOffer
-    val offerAddress = redirectOffer.?(targetWord, nextWord)
+    val ioTargetWord = (io.target.asBits.bits(31, 2) ## 0.B(2)).asUInt
+    val predTargetWord = (io.predictedTarget.asBits.bits(31, 2) ## 0.B(2)).asUInt
+    val ioTargetNext = ((io.target.asBits.bits(31, 2).asUInt + 1.U(30)).asBits.bits(29, 0) ## 0.B(2)).asUInt
+    val predTargetNext = ((io.predictedTarget.asBits.bits(31, 2).asUInt + 1.U(30)).asBits.bits(29, 0) ## 0.B(2)).asUInt
+    val targetWord = io.redirect.?(ioTargetWord, predTargetWord)
+    val targetWordNext = io.redirect.?(ioTargetNext, predTargetNext)
+    val canOffer = !held & (!outstanding | response)
+    val branchOffer = io.redirect & io.redirectRequest & !io.pause & canOffer
+    val predOffer = predicted & canOffer
+    val redirectOffer = branchOffer | predOffer
+    val offer = (!discardWords & canOffer & space) | redirectOffer
+    // Flat 3-way select removes io.redirect from the offerAddress select cascade.
+    val offerAddress = branchOffer.?(ioTargetWord, predOffer.?(predTargetWord, nextWord))
     io.memory.request.valid := held | offer
     io.memory.request.bits.address := held.?(heldAddress, offerAddress)
     io.memory.request.bits.machine := held.?(heldMachine, io.machine)
@@ -115,5 +124,5 @@ object Fetch extends Generator[Parameters, UnitLayers, FetchIO, UnitProbe]:
     }
     when(io.redirect | predicted) {
       assemblyPc := nextTarget
-      nextWord := redirectOffer.?((targetWord + 4.U(32)).asBits.bits(31, 0).asUInt, targetWord)
+      nextWord := redirectOffer.?(targetWordNext, targetWord)
     }
