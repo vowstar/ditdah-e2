@@ -113,12 +113,12 @@ object DitDahE2 extends Generator[Parameters, CoreLayers, CoreIO, CoreProbe]:
       native := csr.trigger.get.nativeAction
       debug := csr.trigger.get.debugAction
     (matched, native, debug)
-  private def driveTrap(csr: Interface[CsrIO], io: Interface[CoreIO], m: Referable[Completion],
+  private def driveTrap(p: Parameters, csr: Interface[CsrIO], io: Interface[CoreIO], m: Referable[Completion],
       mCsrAddress: Referable[UInt], mCsrOperation: Referable[UInt], mCsrWrite: Referable[Bool],
       complete: Referable[Bool], failed: Referable[Bool], trap: Referable[Bool],
       interrupt: Referable[Bool], returning: Referable[Bool], debugBreakpoint: Referable[Bool],
-      architecturalPc: Referable[UInt], interruptCause: Referable[UInt], finalCause: Referable[UInt],
-      finalTval: Referable[UInt], coreReset: Referable[Reset], sleeping: Referable[Bool])
+      architecturalPc: Referable[UInt], activeTrapTarget: Referable[UInt], interruptCause: Referable[UInt],
+      finalCause: Referable[UInt], finalTval: Referable[UInt], coreReset: Referable[Reset], sleeping: Referable[Bool])
       (using Arena, Context, Block, InstanceContext): Unit =
     csr.address := mCsrAddress
     csr.operand := m.value
@@ -132,17 +132,18 @@ object DitDahE2 extends Generator[Parameters, CoreLayers, CoreIO, CoreProbe]:
     csr.tval := interrupt.?(0.U(32), finalTval)
     csr.mret := returning
     csr.retire := complete & !failed & !debugBreakpoint & !m.injected
-    io.interrupt.valid := interrupt & !coreReset.asBool
-    io.interrupt.pc := architecturalPc
-    io.interrupt.target := csr.trapTarget
-    io.interrupt.cause := interruptCause
-    io.interrupt.userMode := csr.userMode
-    io.interrupt.csrMstatus :<= csr.statusTrace
-    io.interrupt.csrMepc :<= csr.epcTrace
-    io.interrupt.csrMcause :<= csr.causeTrace
-    io.interrupt.csrMtval :<= csr.valueTrace
+    if p.enableTrace then
+      io.interrupt.get.valid := interrupt & !coreReset.asBool
+      io.interrupt.get.pc := architecturalPc
+      io.interrupt.get.target := activeTrapTarget
+      io.interrupt.get.cause := interruptCause
+      io.interrupt.get.userMode := csr.userMode
+      io.interrupt.get.csrMstatus :<= csr.statusTrace.get
+      io.interrupt.get.csrMepc :<= csr.epcTrace.get
+      io.interrupt.get.csrMcause :<= csr.causeTrace.get
+      io.interrupt.get.csrMtval :<= csr.valueTrace.get
     io.status.sleeping := sleeping
-  private def injectExecution(debug: Interface[DebugHartIO], io: Interface[CoreIO],
+  private def injectExecution(p: Parameters, debug: Interface[DebugHartIO], io: Interface[CoreIO],
       x: Reg[Instruction], xValid: Reg[Bool], xUser: Reg[Bool],
       xInjected: Reg[Bool], xSequence: Reg[UInt], xTruncated: Reg[Bool],
       xDecoded: Reg[UInt], xEncodingLegal: Reg[Bool], xA: Reg[UInt], xB: Reg[UInt],
@@ -168,20 +169,21 @@ object DitDahE2 extends Generator[Parameters, CoreLayers, CoreIO, CoreProbe]:
     debug.core.localCsr.operation := mCsrOperation
     debug.core.localCsr.writeRequested := mCsrWrite
     debug.core.localCsr.commit := complete & debugLocalSelected & mCsrWrite & !failed
-    io.debugExecution.get.valid := complete & m.injected & !coreReset.asBool
-    io.debugExecution.get.sequence := m.injectedSequence
-    io.debugExecution.get.pc := m.instruction.pc
-    io.debugExecution.get.word := m.instruction.word
-    io.debugExecution.get.length := m.instruction.length
-    io.debugExecution.get.rd := actualWriteback.?(m.rd, 0.U(5))
-    io.debugExecution.get.writes := actualWriteback
-    io.debugExecution.get.value := actualWriteback.?(writeback, 0.U(32))
-    io.debugExecution.get.fault := complete & failed & m.injected
-    io.debugExecution.get.ebreak := complete & m.injectedBreak & !failed
-    io.debugExecution.get.csr := m.csr
-    io.debugExecution.get.load := m.load
-    io.debugExecution.get.store := m.store
-    io.debugExecution.get.address := (m.load | m.store).?(m.address, 0.U(32))
+    if p.enableTrace then
+      io.debugExecution.get.valid := complete & m.injected & !coreReset.asBool
+      io.debugExecution.get.sequence := m.injectedSequence
+      io.debugExecution.get.pc := m.instruction.pc
+      io.debugExecution.get.word := m.instruction.word
+      io.debugExecution.get.length := m.instruction.length
+      io.debugExecution.get.rd := actualWriteback.?(m.rd, 0.U(5))
+      io.debugExecution.get.writes := actualWriteback
+      io.debugExecution.get.value := actualWriteback.?(writeback, 0.U(32))
+      io.debugExecution.get.fault := complete & failed & m.injected
+      io.debugExecution.get.ebreak := complete & m.injectedBreak & !failed
+      io.debugExecution.get.csr := m.csr
+      io.debugExecution.get.load := m.load
+      io.debugExecution.get.store := m.store
+      io.debugExecution.get.address := (m.load | m.store).?(m.address, 0.U(32))
     val injectionFire = debug.core.injection.valid & debug.core.injection.ready
     when(injectionFire) {
       frontWord := debug.core.injection.bits.word
@@ -206,7 +208,7 @@ object DitDahE2 extends Generator[Parameters, CoreLayers, CoreIO, CoreProbe]:
 
   private def debugBackend(debug: Interface[DebugHartIO], csr: Interface[CsrIO], dataBus: Wire[MemoryPort],
       registers: Seq[Reg[UInt]], debugAccess: Referable[Bool], debugInjectionActive: Referable[Bool],
-      debugDataOwner: Wire[Bool], programData: Wire[MemoryPort])
+      debugDataOwner: Wire[Bool], debugMemoryActive: Wire[Bool], programData: Wire[MemoryPort])
       (using Arena, Context, Block, InstanceContext): Unit =
     val register = debug.backend.register
     val gpr = (register >= 0x1000.U(16)) & (register <= 0x101f.U(16))
@@ -231,6 +233,7 @@ object DitDahE2 extends Generator[Parameters, CoreLayers, CoreIO, CoreProbe]:
     debug.protection.allowed := csr.dataProtection.allowed
     debug.protection.machine := csr.dataMachine
     val debugMemory = debug.memory.request.valid | debug.memory.response.ready
+    debugMemoryActive := debugMemory
     debugDataOwner := (debugAccess & !debugInjectionActive) | debugMemory
     debug.memory.request.ready := dataBus.request.ready & debugMemory
     debug.memory.response.valid := dataBus.response.valid & debugMemory
@@ -283,12 +286,15 @@ object DitDahE2 extends Generator[Parameters, CoreLayers, CoreIO, CoreProbe]:
 
   def architecture(p: Parameters) =
     val io = summon[Interface[CoreIO]]
+    val aonClkBundle = if p.enableAlwaysOnClock then io.aonClock.get else io.clock
+    val aonClk = aonClkBundle.clock
     given ClockScope = ClockScope.posedge(io.clock.clock)
     val systemReset = Wire(Bool())
     systemReset := false.B
+    val externalWarmReset = io.warmReset.map(_.reset.asBool).getOrElse(false.B)
     val resets = Wire(new PipelineReset)
     val coreReset = resets.value
-    coreReset := (io.reset.reset.asBool | systemReset).asReset
+    coreReset := (io.reset.reset.asBool | externalWarmReset | systemReset).asReset
     given ResetScope = ResetScope.syncActiveHigh(coreReset)
     val debugStop = Wire(Bool())
     val debugResume = Wire(Bool())
@@ -310,6 +316,8 @@ object DitDahE2 extends Generator[Parameters, CoreLayers, CoreIO, CoreProbe]:
     debugBreakUser := false.B
     val debugDataOwner = Wire(Bool())
     debugDataOwner := false.B
+    val debugMemoryActive = Wire(Bool())
+    debugMemoryActive := false.B
     val debugInjectionActive = Wire(Bool())
     debugInjectionActive := false.B
     val debugEntry = Wire(Bool())
@@ -330,7 +338,11 @@ object DitDahE2 extends Generator[Parameters, CoreLayers, CoreIO, CoreProbe]:
       if p.enableTcm then
         val tcm = TcmInterface.instantiate(p)
         tcm.io.clock := io.clock.clock
-        tcm.io.reset := coreReset
+        if p.enableSba && p.enableAlwaysOnClock then tcm.io.sbaClock.get := aonClk
+        tcm.io.reset := (if p.enableWarmReset then (io.reset.reset.asBool | systemReset).asReset else coreReset)
+        if p.enableWarmReset then
+          tcm.io.coreReset.get := coreReset
+          tcm.io.dataReset.get := (io.reset.reset.asBool | systemReset | (externalWarmReset & !debugMemoryActive)).asReset
         tcm.io.instCore :<>= instBus
         tcm.io.dataCore :<>= dataBus
         instExtBus :<>= tcm.io.instExt
@@ -358,6 +370,7 @@ object DitDahE2 extends Generator[Parameters, CoreLayers, CoreIO, CoreProbe]:
     val fetch = Fetch.instantiate(p)
     fetch.io.clock := io.clock.clock
     fetch.io.reset := coreReset
+    if p.enableBootStraps then fetch.io.resetVector.get := io.resetVector.get
     val csr = Csr.instantiate(p)
     connectSubunits(() => {
       csr.io.clock := io.clock.clock
@@ -366,6 +379,10 @@ object DitDahE2 extends Generator[Parameters, CoreLayers, CoreIO, CoreProbe]:
       csr.io.interrupts.timer := io.mtip.lines.asBits.bit(0)
       csr.io.interrupts.external := io.meip.lines.asBits.bit(0)
       csr.io.timeValue := io.timeValue
+      if p.enableBootStraps then
+        csr.io.resetVector.get := io.resetVector.get
+        csr.io.hartId.get := io.hartId.get
+        csr.io.mimpid.get := io.mimpid.get
       csr.io.debugAccess := debugAccess
       csr.io.debugHalted := debugFreeze
       csr.io.debugRestore := debugResume
@@ -408,24 +425,50 @@ object DitDahE2 extends Generator[Parameters, CoreLayers, CoreIO, CoreProbe]:
     val mFpFlagsValid = Option.when(p.enableFpu)(RegInit(false.B))
     val mFpFlags = Option.when(p.enableFpu)(RegInit(0.U(5)))
     val sent = RegInit(false.B)
-    val architecturalPc = RegInit(BigInt(p.resetVector).U(32))
+    val resetPc = if p.enableBootStraps then
+      (if p.enableC then (io.resetVector.get.asBits.bits(31, 1) ## 0.B(1)).asUInt
+       else (io.resetVector.get.asBits.bits(31, 2) ## 0.B(2)).asUInt)
+    else BigInt(p.resetVector).U(32)
+    val architecturalPc = if p.enableBootStraps then Reg(UInt(32)) else RegInit(BigInt(p.resetVector).U(32))
     val sleeping = RegInit(false.B)
+    val lockup = Option.when(p.enableCoreStatus)(RegInit(false.B))
     val registers = Seq.fill(31)(RegInit(0.U(32)))
-    val retirementOrderLo = RegInit(0.U(32))
-    val retirementOrderHi = RegInit(0.U(32))
-    val retirementOrder = (retirementOrderHi.asBits ## retirementOrderLo.asBits).asUInt
-    val handlerPending = RegInit(false.B)
+    val retirementOrderLo = Option.when(p.enableTrace)(RegInit(0.U(32)))
+    val retirementOrderHi = Option.when(p.enableTrace)(RegInit(0.U(32)))
+    val handlerPending = Option.when(p.enableTrace)(RegInit(false.B))
     val tailPrefetchValid = RegInit(false.B)
     val tailPrefetchKind = RegInit(0.U(2))
+    val nmiPrev = Option.when(p.enableNmi) {
+      given ClockScope = ClockScope.posedge(aonClk)
+      RegInit(false.B)
+    }
+    val nmiEpochAon = Option.when(p.enableNmi) {
+      given ClockScope = ClockScope.posedge(aonClk)
+      RegInit(false.B)
+    }
+    val nmiAckCore = Option.when(p.enableNmi)(RegInit(false.B))
+    val nmiTrigger = if p.enableNmi then io.nmi.get & !nmiPrev.get else false.B
+    val nmiNextEpoch = if p.enableNmi then
+      (nmiTrigger & (nmiEpochAon.get === nmiAckCore.get)).?(!nmiEpochAon.get, nmiEpochAon.get)
+    else false.B
+    val nmiPending = if p.enableNmi then (nmiEpochAon.get =/= nmiAckCore.get) | nmiTrigger else false.B
 
     val localWake = csr.io.interruptPending =/= 0.U(12)
     val eligibleInterrupt = localWake & csr.io.interruptsEnabled & !debugStop & !debugStep
-    val interrupt = !mValid & eligibleInterrupt
+    val nmiFire = if p.enableNmi then !mValid & nmiPending & !debugStop & !debugStep else false.B
+    val stdInterrupt = if p.enableNmi then !mValid & eligibleInterrupt & !nmiFire else !mValid & eligibleInterrupt
+    val interrupt = if p.enableNmi then nmiFire | stdInterrupt else stdInterrupt
+    val interruptBlocking = if p.enableNmi then eligibleInterrupt | (nmiPending & !debugStop & !debugStep) else eligibleInterrupt
     val interruptKind = csr.io.interruptPending.asBits.bit(11).?(3.U(2),
       csr.io.interruptPending.asBits.bit(3).?(1.U(2), 2.U(2)))
-    val interruptCause = csr.io.interruptPending.asBits.bit(11).?(0x8000000bL.U(32),
+    val stdInterruptCause = csr.io.interruptPending.asBits.bit(11).?(0x8000000bL.U(32),
       csr.io.interruptPending.asBits.bit(3).?(0x80000003L.U(32), 0x80000007L.U(32)))
-    val waking = sleeping & localWake & !debugStop
+    val interruptCause = if p.enableNmi then nmiFire.?(0x80000000L.U(32), stdInterruptCause) else stdInterruptCause
+    val activeTrapTarget = if p.enableNmi then
+      nmiFire.?((io.nmiVector.get.asBits.bits(31, 2) ## 0.B(2)).asUInt, csr.io.trapTarget)
+    else csr.io.trapTarget
+    val waking = if p.enableNmi then sleeping & (localWake | nmiPending) & !debugStop
+                 else sleeping & localWake & !debugStop
 
     val memory = m.load | m.store
     val memoryAddress = if !p.protectedMode && !p.enableDebug && !p.enableA then m.tval else m.address
@@ -466,20 +509,23 @@ object DitDahE2 extends Generator[Parameters, CoreLayers, CoreIO, CoreProbe]:
     val waiting = complete & m.wfi & !failed
     val synchronized = complete & synchronize & !failed & !m.injected
     val debugBreakpoint = complete & m.debugBreak & !failed
-    val triggerInterrupt = localWake & csr.io.interruptsEnabled & !debugStep
+    val triggerInterrupt = if p.enableNmi then
+      ((localWake & csr.io.interruptsEnabled) | nmiPending) & !debugStep
+    else
+      localWake & csr.io.interruptsEnabled & !debugStep
     val (triggerMatched, triggerNative, triggerDebug) = triggerActions(p, csr.io, x, xValid, xInjected, xUser,
       debugAccess, mValid, triggerInterrupt, sleeping, debugResume, trap, interrupt, returning)
     if p.enableA then
       val permissionWrite = complete & m.csr & mCsrWrite & !failed &
         (csr.io.protectionSelected | (mCsrAddress === 0x300.U(12)))
-      io.reservationClear.get := io.reset.reset.asBool | systemReset | trap | interrupt | returning |
+      io.reservationClear.get := io.reset.reset.asBool | externalWarmReset | systemReset | trap | interrupt | returning |
         permissionWrite | debugEntry | debugResume
       io.dataDebug.get := debugDataOwner
     val finalCause = m.trap.?((0.B(28) ## m.cause.asBits).asUInt, csrError.?(2.U(32), m.store.?(7.U(32), 5.U(32))))
     val finalTval = if !p.protectedMode && !p.enableDebug && !p.enableA then m.tval
       else (m.trap | csrError).?(m.tval, m.address)
-    driveTrap(csr.io, io, m, mCsrAddress, mCsrOperation, mCsrWrite, complete, failed, trap, interrupt, returning, debugBreakpoint,
-      architecturalPc, interruptCause, finalCause, finalTval, coreReset, sleeping)
+    driveTrap(p, csr.io, io, m, mCsrAddress, mCsrOperation, mCsrWrite, complete, failed, trap, interrupt, returning, debugBreakpoint,
+      architecturalPc, activeTrapTarget, interruptCause, finalCause, finalTval, coreReset, sleeping)
     // Flat byte-lane load extraction keeps response-to-forward delay minimal.
     val loadValue = extractLoad(programData.response.bits.data, lane, m.size, m.unsignedLoad)
     val writeback = m.csr.?(debugLocalSelected.?(debugLocalRead, csr.io.readData), m.load.?(loadValue, m.value))
@@ -489,72 +535,91 @@ object DitDahE2 extends Generator[Parameters, CoreLayers, CoreIO, CoreProbe]:
       csr.io.fpFlagsCommit.get := fpCommit & mFpFlagsValid.get
       csr.io.fpFlagsValue.get := mFpFlags.get
       csr.io.fpStateDirty.get := fpCommit & (mFpWrites.get | (mFpFlagsValid.get & (mFpFlags.get =/= 0.U(5))))
-    io.retire.valid := complete & !debugBreakpoint & !coreReset.asBool & !m.injected
-    io.retire.userMode := m.userMode
-    io.retire.pc := m.instruction.pc
-    io.retire.word := m.instruction.word
-    io.retire.nextPc := failed.?(csr.io.trapTarget, m.mret.?(csr.io.returnPc, m.nextPc))
-    io.retire.rd := (actualWriteback & !m.injected).?(m.rd, 0.U(5))
-    io.retire.writes := actualWriteback & !m.injected
-    io.retire.value := io.retire.writes.?(writeback, 0.U(32))
-    io.retire.trap := trap
-    io.retire.cause := finalCause
-    io.retire.tval := finalTval
-    observeRetirement(() => {
-      io.retire.order := retirementOrder
-      io.retire.length := m.instruction.length
-      io.retire.insn := m.instruction.fault.?(0.U(32),
-        (m.instruction.length === 2.U(3)).?((0.B(16) ## m.instruction.word.asBits.bits(15, 0)).asUInt, m.instruction.word))
-      io.retire.intr := handlerPending
-      io.retire.rs1 := m.rs1
-      io.retire.rs1Data := (m.rs1 =/= 0.U(5)).?(m.rs1Data, 0.U(32))
-      io.retire.rs2 := m.rs2
-      io.retire.rs2Data := (m.rs2 =/= 0.U(5)).?(m.rs2Data, 0.U(32))
-      val accessFault = trap & ((finalCause === 1.U(32)) | (finalCause === 5.U(32)) | (finalCause === 7.U(32)))
-      val fetchFault = trap & (finalCause === 1.U(32))
-      val accessMask = (mask << lane).asBits.bits(3, 0).asUInt
-      val conditionalStore = m.atomicOperation === 2.U(4)
-      val atomicModify = m.atomicOperation >= 3.U(4)
-      val successfulStore = m.store & !failed & (!conditionalStore | (programData.response.bits.data === 0.U(32)))
-      io.retire.memoryAddress := (memory & !m.instruction.fault).?((memoryAddress.asBits.bits(31, 2) ## 0.B(2)).asUInt, 0.U(32))
-      io.retire.memoryReadMask := (memory & m.load & !conditionalStore & !failed).?(accessMask, 0.U(4))
-      io.retire.memoryWriteMask := (successfulStore & !atomicModify).?(accessMask, 0.U(4))
-      io.retire.memoryReadData := (io.retire.memoryReadMask =/= 0.U(4)).?(programData.response.bits.data, 0.U(32))
-      io.retire.memoryWriteData := (memory & m.store & !failed).?(retiringStoreData, 0.U(32))
-      io.retire.memoryOperation := (memory & !m.instruction.fault).?(m.atomicOperation, 0.U(4))
-      io.retire.memoryResponse := response.?(programData.response.bits.data, 0.U(32))
-      io.retire.memoryOperand := (memory & !m.instruction.fault & (m.atomicOperation =/= 0.U(4))).?(m.value, 0.U(32))
-      io.retire.memoryFault := accessFault
-      io.retire.faultReadMask := (accessFault & !fetchFault & m.load & !conditionalStore).?(accessMask, 0.U(4))
-      io.retire.faultWriteMask := (accessFault & !fetchFault & m.store).?(accessMask, 0.U(4))
-      io.retire.misa := csr.io.misa
-      io.retire.csr.valid := m.csr & !failed
-      io.retire.csr.address := mCsrAddress
-      io.retire.csr.readMask := (m.csr & mCsrRead & !failed).?(0xffffffffL.U(32), 0.U(32))
-      io.retire.csr.writeMask := (m.csr & !failed).?(csr.io.writeMask, 0.U(32))
-      io.retire.csr.readData := csr.io.readData
-      io.retire.csr.writeData := csr.io.writtenData
-      io.retire.csrMstatus :<= csr.io.statusTrace
-      io.retire.csrMepc :<= csr.io.epcTrace
-      io.retire.csrMcause :<= csr.io.causeTrace
-      io.retire.csrMtval :<= csr.io.valueTrace
-      io.retire.csrCycle :<= csr.io.cycleTrace
-      io.retire.csrInstret :<= csr.io.instretTrace
-      io.retire.csrTime := io.timeValue
-      when(io.retire.valid) {
-        retirementOrderLo := (retirementOrderLo + 1.U(32)).asBits.bits(31, 0).asUInt
-        when(retirementOrderLo === 0xffffffffL.U(32)) {
-          retirementOrderHi := (retirementOrderHi + 1.U(32)).asBits.bits(31, 0).asUInt
+    val retireValid = complete & !debugBreakpoint & !coreReset.asBool & !m.injected
+    val retireNextPc = failed.?(csr.io.trapTarget, m.mret.?(csr.io.returnPc, m.nextPc))
+    val retireWrites = actualWriteback & !m.injected
+    val retireRd = retireWrites.?(m.rd, 0.U(5))
+    val interruptValid = interrupt & !coreReset.asBool
+    if p.enableTrace then
+      observeRetirement(() => {
+        val retirementOrder = (retirementOrderHi.get.asBits ## retirementOrderLo.get.asBits).asUInt
+        io.retire.get.valid := retireValid
+        io.retire.get.userMode := m.userMode
+        io.retire.get.pc := m.instruction.pc
+        io.retire.get.word := m.instruction.word
+        io.retire.get.nextPc := retireNextPc
+        io.retire.get.rd := retireRd
+        io.retire.get.writes := retireWrites
+        io.retire.get.value := io.retire.get.writes.?(writeback, 0.U(32))
+        io.retire.get.trap := trap
+        io.retire.get.cause := finalCause
+        io.retire.get.tval := finalTval
+        io.retire.get.order := retirementOrder
+        io.retire.get.length := m.instruction.length
+        io.retire.get.insn := m.instruction.fault.?(0.U(32),
+          (m.instruction.length === 2.U(3)).?((0.B(16) ## m.instruction.word.asBits.bits(15, 0)).asUInt, m.instruction.word))
+        io.retire.get.intr := handlerPending.get
+        io.retire.get.rs1 := m.rs1
+        io.retire.get.rs1Data := (m.rs1 =/= 0.U(5)).?(m.rs1Data, 0.U(32))
+        io.retire.get.rs2 := m.rs2
+        io.retire.get.rs2Data := (m.rs2 =/= 0.U(5)).?(m.rs2Data, 0.U(32))
+        val accessFault = trap & ((finalCause === 1.U(32)) | (finalCause === 5.U(32)) | (finalCause === 7.U(32)))
+        val fetchFault = trap & (finalCause === 1.U(32))
+        val accessMask = (mask << lane).asBits.bits(3, 0).asUInt
+        val conditionalStore = m.atomicOperation === 2.U(4)
+        val atomicModify = m.atomicOperation >= 3.U(4)
+        val successfulStore = m.store & !failed & (!conditionalStore | (programData.response.bits.data === 0.U(32)))
+        io.retire.get.memoryAddress := (memory & !m.instruction.fault).?((memoryAddress.asBits.bits(31, 2) ## 0.B(2)).asUInt, 0.U(32))
+        io.retire.get.memoryReadMask := (memory & m.load & !conditionalStore & !failed).?(accessMask, 0.U(4))
+        io.retire.get.memoryWriteMask := (successfulStore & !atomicModify).?(accessMask, 0.U(4))
+        io.retire.get.memoryReadData := (io.retire.get.memoryReadMask =/= 0.U(4)).?(programData.response.bits.data, 0.U(32))
+        io.retire.get.memoryWriteData := (memory & m.store & !failed).?(retiringStoreData, 0.U(32))
+        io.retire.get.memoryOperation := (memory & !m.instruction.fault).?(m.atomicOperation, 0.U(4))
+        io.retire.get.memoryResponse := response.?(programData.response.bits.data, 0.U(32))
+        io.retire.get.memoryOperand := (memory & !m.instruction.fault & (m.atomicOperation =/= 0.U(4))).?(m.value, 0.U(32))
+        io.retire.get.memoryFault := accessFault
+        io.retire.get.faultReadMask := (accessFault & !fetchFault & m.load & !conditionalStore).?(accessMask, 0.U(4))
+        io.retire.get.faultWriteMask := (accessFault & !fetchFault & m.store).?(accessMask, 0.U(4))
+        io.retire.get.misa := csr.io.misa
+        io.retire.get.csr.valid := m.csr & !failed
+        io.retire.get.csr.address := mCsrAddress
+        io.retire.get.csr.readMask := (m.csr & mCsrRead & !failed).?(0xffffffffL.U(32), 0.U(32))
+        io.retire.get.csr.writeMask := (m.csr & !failed).?(csr.io.writeMask, 0.U(32))
+        io.retire.get.csr.readData := csr.io.readData
+        io.retire.get.csr.writeData := csr.io.writtenData
+        io.retire.get.csrMstatus :<= csr.io.statusTrace.get
+        io.retire.get.csrMepc :<= csr.io.epcTrace.get
+        io.retire.get.csrMcause :<= csr.io.causeTrace.get
+        io.retire.get.csrMtval :<= csr.io.valueTrace.get
+        io.retire.get.csrCycle :<= csr.io.cycleTrace.get
+        io.retire.get.csrInstret :<= csr.io.instretTrace.get
+        io.retire.get.csrTime := io.timeValue
+        when(io.retire.get.valid) {
+          retirementOrderLo.get := (retirementOrderLo.get + 1.U(32)).asBits.bits(31, 0).asUInt
+          when(retirementOrderLo.get === 0xffffffffL.U(32)) {
+            retirementOrderHi.get := (retirementOrderHi.get + 1.U(32)).asBits.bits(31, 0).asUInt
+          }
+          handlerPending.get := false.B
         }
-        handlerPending := false.B
-      }
-      when(trap | interrupt) { handlerPending := true.B }
+        when(trap | interrupt) { handlerPending.get := true.B }
+      })
+    connectSubunits(() => {
+      when(complete & !debugBreakpoint & !m.injected) { architecturalPc := retireNextPc }
+      when(debugResume) { architecturalPc := debugResumePc }
+      when(interrupt) { architecturalPc := activeTrapTarget }
+      if p.enableBootStraps then
+        when(coreReset.asBool) { architecturalPc := resetPc }
+      if p.enableCoreStatus then
+        when(trap & (m.instruction.pc === csr.io.trapTarget)) { lockup.get := true.B }
+        when(returning | debugResume) { lockup.get := false.B }
+        io.status.lockup.get := lockup.get
+      if p.enableNmi then
+        nmiPrev.get := io.nmi.get
+        nmiEpochAon.get := nmiNextEpoch
+        when(nmiFire) { nmiAckCore.get := nmiNextEpoch }
+      for i <- 1 to 31 do
+        when(actualWriteback & (m.rd === i.U(5))) { registers(i - 1) := writeback }
     })
-    when(complete & !debugBreakpoint & !m.injected) { architecturalPc := io.retire.nextPc }
-    when(debugResume) { architecturalPc := debugResumePc }
-    when(interrupt) { architecturalPc := csr.io.trapTarget }
-    for i <- 1 to 31 do
-      when(actualWriteback & (m.rd === i.U(5))) { registers(i - 1) := writeback }
 
     val frontWord = Wire(UInt(32))
     val frontLength = Wire(UInt(3))
@@ -682,15 +747,16 @@ object DitDahE2 extends Generator[Parameters, CoreLayers, CoreIO, CoreProbe]:
     arithmeticReady := true.B
     arithmeticValue := 0.U(32)
     val advance = triggerNative | (xValid & (!mValid | complete) & !loadUse & !fpLoadUse & !nonCsrTrap & !serialM &
-      (!(isCsr | isMret | isWfi | isFenceI) | !mValid) & !eligibleInterrupt & !sleeping &
+      (!(isCsr | isMret | isWfi | isFenceI) | !mValid) & !interruptBlocking & !sleeping &
       (!isMultiplyDivide | x.fault | arithmeticReady) & (!isFpuExec | x.fault | fpuReady) & (!debugStop | xInjected) & !triggerMatched)
-    io.mulDiv.start := false.B
-    io.mulDiv.resultValid := false.B
-    io.mulDiv.finish := false.B
-    io.mulDiv.cancel := false.B
-    io.mulDiv.pc := 0.U(32)
-    io.mulDiv.value := 0.U(32)
     connectSubunits(() => {
+      if p.enableTrace then
+        io.mulDiv.get.start := false.B
+        io.mulDiv.get.resultValid := false.B
+        io.mulDiv.get.finish := false.B
+        io.mulDiv.get.cancel := false.B
+        io.mulDiv.get.pc := 0.U(32)
+        io.mulDiv.get.value := 0.U(32)
       if p.enableM then
         val multiplyDivide = MultiplyDivide.instantiate(p)
         val arithmeticPending = RegInit(false.B)
@@ -698,7 +764,7 @@ object DitDahE2 extends Generator[Parameters, CoreLayers, CoreIO, CoreProbe]:
         multiplyDivide.io.reset := coreReset
         multiplyDivide.io.cancel := trap | interrupt | (debugStop & !debugInjectionActive)
         multiplyDivide.io.request.valid := xValid & isMultiplyDivide & !arithmeticPending &
-          !loadUse & !serialM & !nonCsrTrap & !eligibleInterrupt & !sleeping & !x.fault & (!debugStop | xInjected) & !triggerMatched
+          !loadUse & !serialM & !nonCsrTrap & !interruptBlocking & !sleeping & !x.fault & (!debugStop | xInjected) & !triggerMatched
         val mulOperandEnable = !arithmeticPending & isMultiplyDivide & xValid
         multiplyDivide.io.request.bits.operation := funct3.asUInt
         multiplyDivide.io.request.bits.left := mulOperandEnable.?(a, 0.U(32))
@@ -708,12 +774,13 @@ object DitDahE2 extends Generator[Parameters, CoreLayers, CoreIO, CoreProbe]:
         val finished = multiplyDivide.io.response.valid & multiplyDivide.io.response.ready
         arithmeticReady := arithmeticPending & multiplyDivide.io.response.valid
         arithmeticValue := multiplyDivide.io.response.bits
-        io.mulDiv.start := started
-        io.mulDiv.resultValid := arithmeticPending & multiplyDivide.io.response.valid
-        io.mulDiv.finish := finished
-        io.mulDiv.cancel := arithmeticPending & (trap | interrupt | (debugStop & !debugInjectionActive))
-        io.mulDiv.pc := x.pc
-        io.mulDiv.value := multiplyDivide.io.response.valid.?(multiplyDivide.io.response.bits, 0.U(32))
+        if p.enableTrace then
+          io.mulDiv.get.start := started
+          io.mulDiv.get.resultValid := arithmeticPending & multiplyDivide.io.response.valid
+          io.mulDiv.get.finish := finished
+          io.mulDiv.get.cancel := arithmeticPending & (trap | interrupt | (debugStop & !debugInjectionActive))
+          io.mulDiv.get.pc := x.pc
+          io.mulDiv.get.value := multiplyDivide.io.response.valid.?(multiplyDivide.io.response.bits, 0.U(32))
         when(started) { arithmeticPending := true.B }
         when(finished | trap | interrupt | (debugStop & !debugInjectionActive)) { arithmeticPending := false.B }
       if p.enableFpu then
@@ -725,7 +792,7 @@ object DitDahE2 extends Generator[Parameters, CoreLayers, CoreIO, CoreProbe]:
         fpuUnit.io.intRs1Data := a
         fpuUnit.io.fpEnabled := csr.io.fpEnabled.get
         fpuUnit.io.frm := csr.io.fpFrm.get
-        fpuUnit.io.canStart := xValid & !loadUse & !serialM & !nonCsrTrap & !eligibleInterrupt &
+        fpuUnit.io.canStart := xValid & !loadUse & !serialM & !nonCsrTrap & !interruptBlocking &
           !sleeping & !x.fault & (!debugStop | xInjected) & !triggerMatched
         fpuUnit.io.advance := advance
         fpuUnit.io.mValid := mValid
@@ -809,7 +876,7 @@ object DitDahE2 extends Generator[Parameters, CoreLayers, CoreIO, CoreProbe]:
       val storePayload = isFsw.?(fpStoreData, b)
       if !p.protectedMode && !p.enableDebug && !p.enableA then
         val memoryEligible = xValid & (!mValid | complete) & !loadUse & !fpLoadUse & !nonCsrTrap & !serialM &
-          !eligibleInterrupt & !sleeping & !triggerMatched & !triggerNative
+          !interruptBlocking & !sleeping & !triggerMatched & !triggerNative
         val memoryFault = x.fault | xTruncated | !encodingLegal | badData
         issueOrdinary(p, programData, memoryEligible, isLoadAny, isStoreAny, memoryFault, address, storePayload, size)
       else issueOrdinary(p, programData, advance, isLoadAny, isStoreAny, fault, address, storePayload, size)
@@ -891,9 +958,9 @@ object DitDahE2 extends Generator[Parameters, CoreLayers, CoreIO, CoreProbe]:
         predictionCorrection := prediction.io.correction
     })
     connectSubunits(() => {
-      tailChain := returning & localWake & csr.io.tailChainEnabled & !debugStop & !debugStep
-      tailHit := tailPrefetchValid & interrupt & (interruptKind === tailPrefetchKind)
-      tailMiss := tailPrefetchValid & !interrupt & !debugStop & !debugResume
+      tailChain := returning & localWake & csr.io.tailChainEnabled & !debugStop & !debugStep & !nmiPending
+      tailHit := tailPrefetchValid & stdInterrupt & (interruptKind === tailPrefetchKind)
+      tailMiss := tailPrefetchValid & !stdInterrupt & !debugStop & !debugResume
       val returningOffer = returning & (tailChain | !csr.io.mppUser) & !debugStop & !debugStep
       val interruptOffer = interrupt & !tailHit & !csr.io.userMode
       icacheInvalidate := synchronized
@@ -902,7 +969,7 @@ object DitDahE2 extends Generator[Parameters, CoreLayers, CoreIO, CoreProbe]:
       val otherRedirect = trap | (interrupt & !tailHit) | returning | tailMiss | waiting | waking | synchronized | debugResume
       redirect := otherRedirect | branchRedirect
       xNextPc := jump.?(target, sequential)
-      val nonBranchTarget = debugResume.?(debugResumePc, (trap | interrupt).?(csr.io.trapTarget,
+      val nonBranchTarget = debugResume.?(debugResumePc, (trap | interrupt).?(activeTrapTarget,
         returning.?(tailChain.?(csr.io.tailChainTarget, csr.io.returnPc),
           (waiting | synchronized).?(m.nextPc, architecturalPc))))
       fetch.io.redirect := redirect
@@ -910,7 +977,7 @@ object DitDahE2 extends Generator[Parameters, CoreLayers, CoreIO, CoreProbe]:
       fetch.io.target := otherRedirect.?(nonBranchTarget, xNextPc)
       fetch.io.pause := trap | (sleeping & !interrupt) | waiting | synchronizing | (advance & isFenceI & !fault) | debugStop
       // Fetch already gates output.valid and assemble with !flush (!redirect & !pause).
-      fetch.io.output.ready := (!xValid | advance) & !sleeping & (!eligibleInterrupt | tailHit) & !debugStop
+      fetch.io.output.ready := (!xValid | advance) & !sleeping & (!interruptBlocking | tailHit) & !debugStop
       io.status.redirect := redirect
     })
     val xRd = bits.bits(11, 7).asUInt
@@ -995,22 +1062,33 @@ object DitDahE2 extends Generator[Parameters, CoreLayers, CoreIO, CoreProbe]:
       }
       tailPrefetchValid := tailChain
       when(tailChain) { tailPrefetchKind := interruptKind }
-      when(waiting) { sleeping := !localWake & !debugStep }
+      when(waiting) { sleeping := !localWake & !nmiPending & !debugStep }
       when(waking | trap | interrupt | debugStop | debugResume) { sleeping := false.B }
       when(trap | (interrupt & !tailHit) | returning | tailMiss | waiting | waking | synchronized) { xValid := false.B; mValid := false.B }
       when(debugResume | (debugStop & !xInjected)) { xValid := false.B }
     })
+    val debugHaltedStatus = Option.when(p.enableCoreStatus)(Wire(Bool()))
+    val debugWakeDebug = Option.when(p.enableCoreStatus)(Wire(Bool()))
+    debugHaltedStatus.foreach(_ := false.B)
+    debugWakeDebug.foreach(_ := false.B)
     connectSubunits(() => {
       if p.enableDebug then
         val dm = DebugModule.instantiate(p)
-        val debug = DebugHart.instantiate(DebugHartParameters(p.resetVector, p.enableC, p.protectedMode))
-        dm.io.clock := io.clock.clock
+        val debug = DebugHart.instantiate(DebugHartParameters(p.resetVector, p.enableC, p.protectedMode,
+          p.enableWarmReset, p.enableBootStraps))
+        dm.io.clock := aonClk
         dm.io.reset := io.reset.reset
         if p.enableSba then sbaBus.get :<>= dm.io.systemBus.get
-        if p.enableJtag then DitDahE2DebugTransport.connect(p, io.clock, io.reset, io.jtag.get, dm.io.dmi)
+        if p.enableJtag then
+          DitDahE2DebugTransport.connect(p, aonClkBundle, io.reset, io.jtag.get, dm.io.dmi,
+            io.dft.map(_.testMode), io.jtagIdcode)
         else dm.io.dmi :<>= io.dmi.get
         debug.io.clock := io.clock.clock
         debug.io.reset := io.reset.reset
+        if p.enableWarmReset then debug.io.warmReset.get := externalWarmReset
+        if p.enableBootStraps then
+          debug.io.resetVector.get := io.resetVector.get
+          debug.io.resethaltreq.get := io.resethaltreq.get
         debug.io.debug :<>= dm.io.hart
         debug.io.core.empty := !mValid
         debug.io.core.fetchIdle := fetch.io.idle
@@ -1033,20 +1111,34 @@ object DitDahE2 extends Generator[Parameters, CoreLayers, CoreIO, CoreProbe]:
         debugLocalRead := debug.io.core.localCsr.readData
         systemReset := debug.io.core.coreReset
         io.systemReset.get.reset := systemReset.asReset
-        injectExecution(debug.io, io, x, xValid, xUser, xInjected, xSequence, xTruncated,
+        if p.enableCoreStatus then
+          debugHaltedStatus.get := debug.io.debug.status.halted
+          val sbaActive = if p.enableSba then sbaBus.get.request.valid | sbaBus.get.response.ready else false.B
+          val dmiReqSynced = dm.io.dmi.request.valid | dm.io.dmi.response.valid | dm.io.dmi.response.ready
+          debugWakeDebug.get := dm.io.hart.control.active | dm.io.hart.control.halt | debugStop | dmiReqSynced | sbaActive
+        injectExecution(p, debug.io, io, x, xValid, xUser, xInjected, xSequence, xTruncated,
           xDecoded, xEncodingLegal, xA, xB, xFwdM1, xFwdM2, frontWord, frontLength, expanded, expansionLegal,
           nextXA, nextXB, expUsesRs1, expUsesRs2, m, mValid, mCsrAddress, mCsrOperation, mCsrWrite,
           complete, failed, actualWriteback, writeback, debugLocalSelected, debugStop, debugResume, coreReset)
-        debugBackend(debug.io, csr.io, dataBus, registers, debugAccess, debugInjectionActive, debugDataOwner, programData)
+        debugBackend(debug.io, csr.io, dataBus, registers, debugAccess, debugInjectionActive, debugDataOwner, debugMemoryActive, programData)
     })
+    if p.enableCoreStatus then
+      io.status.halted.get := debugHaltedStatus.get
+      io.status.debugWake.get := localWake | nmiPending | externalWarmReset | debugWakeDebug.get
     connectSubunits(() => {
+      val fRetireValid = if p.enableTrace then io.retire.get.valid else retireValid
+      val fRetireWrites = if p.enableTrace then io.retire.get.writes else retireWrites
+      val fRetireRd = if p.enableTrace then io.retire.get.rd else retireRd
+      val fRetireTrap = if p.enableTrace then io.retire.get.trap else trap
+      val fRetireNextPc = if p.enableTrace then io.retire.get.nextPc else retireNextPc
+      val fInterruptValid = if p.enableTrace then io.interrupt.get.valid else interruptValid
       DitDahE2Formal.safety(p.enableFormalLayers) {
         val alignMask = if p.enableC then 1.U(32) else 3.U(32)
-        DitDahE2Formal.assertActive(!(io.retire.valid & io.retire.writes) | (io.retire.rd =/= 0.U(5)), "core_retire_x0_never_written")
-        DitDahE2Formal.assertActive(!(io.retire.valid & io.retire.trap) | !io.retire.writes, "core_trap_never_writes_rd")
-        DitDahE2Formal.assertActive(!io.status.sleeping | !io.retire.valid, "core_sleep_no_retire")
+        DitDahE2Formal.assertActive(!(fRetireValid & fRetireWrites) | (fRetireRd =/= 0.U(5)), "core_retire_x0_never_written")
+        DitDahE2Formal.assertActive(!(fRetireValid & fRetireTrap) | !fRetireWrites, "core_trap_never_writes_rd")
+        DitDahE2Formal.assertActive(!io.status.sleeping | !fRetireValid, "core_sleep_no_retire")
         DitDahE2Formal.assertActive(
-          !(io.retire.valid & !io.retire.trap) | ((io.retire.nextPc.asBits & alignMask.asBits).asUInt === 0.U(32)),
+          !(fRetireValid & !fRetireTrap) | ((fRetireNextPc.asBits & alignMask.asBits).asUInt === 0.U(32)),
           "core_retire_nextpc_aligned"
         )
         // Core instruction and data bus request stability and protocol discipline.
@@ -1081,7 +1173,7 @@ object DitDahE2 extends Generator[Parameters, CoreLayers, CoreIO, CoreProbe]:
         DitDahE2Formal.assertActive(!(sleeping & mValid), "core_sleep_no_m_valid")
         DitDahE2Formal.assertActive(!(sleeping & tailPrefetchValid), "core_sleep_no_tail_prefetch")
         DitDahE2Formal.assertActive(
-          !tailHit | (tailPrefetchValid & interrupt & (interruptKind === tailPrefetchKind)),
+          !tailHit | (tailPrefetchValid & stdInterrupt & (interruptKind === tailPrefetchKind)),
           "core_tail_hit_requires_prefetch_irq"
         )
         DitDahE2Formal.assertActive(!(tailHit & tailMiss), "core_tail_hit_miss_exclusive")
@@ -1096,18 +1188,18 @@ object DitDahE2 extends Generator[Parameters, CoreLayers, CoreIO, CoreProbe]:
         DitDahE2Formal.assertActive(!prevTailHitFetch | (xValid & !xUser), "core_tail_hit_x_machine_mode")
         if p.enableFpu then
           DitDahE2Formal.assertActive(
-            !csr.io.fpFlagsCommit.get | (io.retire.valid & !io.retire.trap),
+            !csr.io.fpFlagsCommit.get | (fRetireValid & !fRetireTrap),
             "core_fflags_only_on_non_trap_retire"
           )
           DitDahE2Formal.assertActive(
-            !csr.io.fpStateDirty.get | (io.retire.valid & !io.retire.trap),
+            !csr.io.fpStateDirty.get | (fRetireValid & !fRetireTrap),
             "core_fs_dirty_only_on_non_trap_retire"
           )
       }
       DitDahE2Formal.cover(p.enableFormalLayers) {
-        DitDahE2Formal.coverActive(io.retire.valid, "core_retire_valid")
-        DitDahE2Formal.coverActive(io.retire.valid & io.retire.trap, "core_retire_trap")
-        DitDahE2Formal.coverActive(io.interrupt.valid, "core_interrupt_taken")
+        DitDahE2Formal.coverActive(fRetireValid, "core_retire_valid")
+        DitDahE2Formal.coverActive(fRetireValid & fRetireTrap, "core_retire_trap")
+        DitDahE2Formal.coverActive(fInterruptValid, "core_interrupt_taken")
         DitDahE2Formal.coverActive(tailChain, "core_tail_chain")
         DitDahE2Formal.coverActive(tailHit, "core_tail_hit")
         DitDahE2Formal.coverActive(tailMiss, "core_tail_miss")

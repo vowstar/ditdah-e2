@@ -9,7 +9,8 @@ import me.jiuyang.zaozi.reftpe.*
 import me.jiuyang.zaozi.valuetpe.*
 
 @upickle.implicits.serializeDefaults(true)
-case class DebugHartParameters(resetVector: Long = 0, enableC: Boolean = false, protectedMode: Boolean = false) extends Parameter:
+case class DebugHartParameters(resetVector: Long = 0, enableC: Boolean = false, protectedMode: Boolean = false,
+                               enableWarmReset: Boolean = false, enableBootStraps: Boolean = false) extends Parameter:
   require(resetVector >= 0 && resetVector <= 0xffffffffL, "Debug reset vector must fit RV32")
   require((resetVector & (if enableC then 1 else 3)) == 0, "Debug reset vector must satisfy instruction alignment")
 
@@ -83,6 +84,9 @@ class DebugMemoryProtection extends Bundle:
 class DebugHartIO(p: DebugHartParameters) extends HWBundle(p):
   val clock = Flipped(Clock())
   val reset = Flipped(Reset())
+  val warmReset = Option.when(p.enableWarmReset)(Flipped(Bool()))
+  val resetVector = Option.when(p.enableBootStraps)(Flipped(UInt(32)))
+  val resethaltreq = Option.when(p.enableBootStraps)(Flipped(Bool()))
   val debug = Flipped(new DebugHartPort)
   val core = Aligned(new DebugCoreControl)
   val backend = Aligned(new DebugRegisterBackend)

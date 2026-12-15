@@ -10,6 +10,9 @@ import me.jiuyang.zaozi.valuetpe.*
 class TcmInterfaceIO(p: Parameters) extends HWBundle(p):
   val clock = Flipped(Clock())
   val reset = Flipped(Reset())
+  val sbaClock = Option.when(p.enableSba && p.enableAlwaysOnClock)(Flipped(Clock()))
+  val coreReset = Option.when(p.enableWarmReset)(Flipped(Reset()))
+  val dataReset = Option.when(p.enableWarmReset)(Flipped(Reset()))
   val instCore = Flipped(new MemoryPort)
   val dataCore = Flipped(new MemoryPort)
   val sbaCore = Option.when(p.enableSba)(Flipped(new MemoryPort))
@@ -50,12 +53,45 @@ object TcmInterface extends Generator[Parameters, UnitLayers, TcmInterfaceIO, Un
                else Seq(io.instExt, io.dataExt)
     val n = cores.size
 
-    val active = Seq.fill(n)(RegInit(false.B))
-    val dest = Seq.fill(n)(RegInit(0.U(2))) // 0=ext, 1=itcm, 2=dtcm, 3=localFault
-    val writeReq = Seq.fill(n)(RegInit(false.B))
-    val heldValid = Seq.fill(n)(RegInit(false.B))
-    val heldData = Seq.fill(n)(Reg(UInt(32)))
-    val heldFault = Seq.fill(n)(RegInit(false.B))
+    val slotClocks = Seq(
+      io.clock,
+      io.clock,
+      io.sbaClock.getOrElse(io.clock)
+    )
+    val slotResets = Seq(
+      io.coreReset.getOrElse(io.reset),
+      io.dataReset.getOrElse(io.reset),
+      io.reset
+    )
+    val active = Seq.tabulate(n) { i =>
+      given ClockScope = ClockScope.posedge(slotClocks(i))
+      given ResetScope = ResetScope.syncActiveHigh(slotResets(i))
+      RegInit(false.B)
+    }
+    val dest = Seq.tabulate(n) { i =>
+      given ClockScope = ClockScope.posedge(slotClocks(i))
+      given ResetScope = ResetScope.syncActiveHigh(slotResets(i))
+      RegInit(0.U(2))
+    } // 0=ext, 1=itcm, 2=dtcm, 3=localFault
+    val writeReq = Seq.tabulate(n) { i =>
+      given ClockScope = ClockScope.posedge(slotClocks(i))
+      given ResetScope = ResetScope.syncActiveHigh(slotResets(i))
+      RegInit(false.B)
+    }
+    val heldValid = Seq.tabulate(n) { i =>
+      given ClockScope = ClockScope.posedge(slotClocks(i))
+      given ResetScope = ResetScope.syncActiveHigh(slotResets(i))
+      RegInit(false.B)
+    }
+    val heldData = Seq.tabulate(n) { i =>
+      given ClockScope = ClockScope.posedge(slotClocks(i))
+      Reg(UInt(32))
+    }
+    val heldFault = Seq.tabulate(n) { i =>
+      given ClockScope = ClockScope.posedge(slotClocks(i))
+      given ResetScope = ResetScope.syncActiveHigh(slotResets(i))
+      RegInit(false.B)
+    }
 
     val itcmReadData = Wire(UInt(32))
     val itcmFault = Wire(Bool())
@@ -126,7 +162,8 @@ object TcmInterface extends Generator[Parameters, UnitLayers, TcmInterfaceIO, Un
       val inD = if p.dtcmSize > 0 then hitRegion(core.request.bits.address, p.dtcmBase, p.dtcmSize) else false.B
       val inTcm = inI | inD
       inTcmVec(i) := inTcm
-      val eligible = capacity(i) & core.request.valid
+      val slotInReset = if p.enableWarmReset && i < 2 then slotResets(i).asBool else false.B
+      val eligible = !slotInReset & capacity(i) & core.request.valid
       wantItcm(i) := eligible & ordinary & inI
       wantDtcm(i) := eligible & ordinary & inD
       wantFault(i) := eligible & !ordinary & inTcm

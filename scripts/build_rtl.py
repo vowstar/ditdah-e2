@@ -50,7 +50,8 @@ def configuration(value):
               "enableZba", "enableZbb", "enableZbs", "enableJtag", "jtagIdcode", "triggerCount",
               "enableSba", "multiplyBitsPerCycle", "axiConcurrent", "branchPrediction",
               "enableFormalLayers", "enableTcm", "itcmBase", "itcmSize", "dtcmBase", "dtcmSize",
-              "enableFpu", "iCacheBytes"}
+              "enableFpu", "iCacheBytes", "enableTrace", "enableDft", "enableWarmReset",
+              "enableBootStraps", "enableNmi", "enableAlwaysOnClock", "enableCoreStatus"}
     if not isinstance(value, dict) or value.keys() - fields:
         raise ValueError("Unknown core configuration field")
     enable_c = value.get("enableC", True)
@@ -93,6 +94,9 @@ def configuration(value):
     bits = {"enable" + name: value.get("enable" + name, False) for name in BIT_INSTRUCTIONS}
     if any(type(enabled) is not bool for enabled in bits.values()):
         raise ValueError("Bit extension options must be Boolean")
+    enable_boot_straps = value.get("enableBootStraps", False)
+    if type(enable_boot_straps) is not bool:
+        raise ValueError("enableBootStraps must be a Boolean")
     jtag = value.get("enableJtag", False)
     if type(jtag) is not bool:
         raise ValueError("enableJtag must be a Boolean")
@@ -101,7 +105,7 @@ def configuration(value):
         raise ValueError("jtagIdcode must be an odd unsigned 32-bit integer")
     if jtag and not debug:
         raise ValueError("enableJtag requires enableDebug")
-    if jtag and idcode is None:
+    if jtag and not enable_boot_straps and idcode is None:
         raise ValueError("enableJtag requires an explicit jtagIdcode")
     formal_layers = value.get("enableFormalLayers", False)
     if type(formal_layers) is not bool:
@@ -135,6 +139,24 @@ def configuration(value):
         for label, base, size in (("ITCM", itcm_base, itcm_size), ("DTCM", dtcm_base, dtcm_size)):
             if size > 0 and ((base & 15) or (size & 15)):
                 raise ValueError(f"{label} region must be 16-byte aligned when iCacheBytes > 0")
+    enable_trace = value.get("enableTrace", True)
+    if type(enable_trace) is not bool:
+        raise ValueError("enableTrace must be a Boolean")
+    enable_dft = value.get("enableDft", False)
+    if type(enable_dft) is not bool:
+        raise ValueError("enableDft must be a Boolean")
+    enable_warm_reset = value.get("enableWarmReset", False)
+    if type(enable_warm_reset) is not bool:
+        raise ValueError("enableWarmReset must be a Boolean")
+    enable_nmi = value.get("enableNmi", False)
+    if type(enable_nmi) is not bool:
+        raise ValueError("enableNmi must be a Boolean")
+    enable_aon_clock = value.get("enableAlwaysOnClock", False)
+    if type(enable_aon_clock) is not bool:
+        raise ValueError("enableAlwaysOnClock must be a Boolean")
+    enable_core_status = value.get("enableCoreStatus", False)
+    if type(enable_core_status) is not bool:
+        raise ValueError("enableCoreStatus must be a Boolean")
     result = {"resetVector": reset, "enableM": enable_m, "enableC": enable_c, "protectedMode": protected,
               "enableDebug": debug, "enableA": atomic, "multiplyBitsPerCycle": multiply_bits,
               "axiConcurrent": axi_concurrent, "branchPrediction": branch_prediction, **bits}
@@ -153,6 +175,20 @@ def configuration(value):
         result["enableFpu"] = True
     if icache_bytes:
         result["iCacheBytes"] = icache_bytes
+    if not enable_trace:
+        result["enableTrace"] = False
+    if enable_dft:
+        result["enableDft"] = True
+    if enable_warm_reset:
+        result["enableWarmReset"] = True
+    if enable_boot_straps:
+        result["enableBootStraps"] = True
+    if enable_nmi:
+        result["enableNmi"] = True
+    if enable_aon_clock:
+        result["enableAlwaysOnClock"] = True
+    if enable_core_status:
+        result["enableCoreStatus"] = True
     return result
 
 

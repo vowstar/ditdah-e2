@@ -27,16 +27,19 @@ class CsrIO(p: Parameters) extends HWBundle(p):
   val debugUser = Flipped(Bool())
   val interrupts = Flipped(new InterruptLevels)
   val timeValue = Flipped(UInt(64))
+  val resetVector = Option.when(p.enableBootStraps)(Flipped(UInt(32)))
+  val hartId = Option.when(p.enableBootStraps)(Flipped(UInt(32)))
+  val mimpid = Option.when(p.enableBootStraps)(Flipped(UInt(32)))
   val readData = Aligned(UInt(32))
   val writeMask = Aligned(UInt(32))
   val writtenData = Aligned(UInt(32))
   val misa = Aligned(UInt(32))
-  val statusTrace = Aligned(new CsrState)
-  val epcTrace = Aligned(new CsrState)
-  val causeTrace = Aligned(new CsrState)
-  val valueTrace = Aligned(new CsrState)
-  val cycleTrace = Aligned(new CsrState(64))
-  val instretTrace = Aligned(new CsrState(64))
+  val statusTrace = Option.when(p.enableTrace)(Aligned(new CsrState))
+  val epcTrace = Option.when(p.enableTrace)(Aligned(new CsrState))
+  val causeTrace = Option.when(p.enableTrace)(Aligned(new CsrState))
+  val valueTrace = Option.when(p.enableTrace)(Aligned(new CsrState))
+  val cycleTrace = Option.when(p.enableTrace)(Aligned(new CsrState(64)))
+  val instretTrace = Option.when(p.enableTrace)(Aligned(new CsrState(64)))
   val illegal = Aligned(Bool())
   val trapTarget = Aligned(UInt(32))
   val returnPc = Aligned(UInt(32))
@@ -133,7 +136,9 @@ object Csr extends Generator[Parameters, UnitLayers, CsrIO, UnitProbe]:
     counters.io.retire := io.retire
     counters.io.inhibit := (inhibit.asBits | io.debugHalted.?(5.B(3), 0.B(3))).asUInt
     counters.io.high := io.address.asBits.bit(7)
-    val mtvec = RegInit(BigInt(p.resetVector & 0xfffffffcL).U(32))
+    val mtvecReset = if p.enableBootStraps then (io.resetVector.get.asBits.bits(31, 2) ## 0.B(2)).asUInt
+                     else BigInt(p.resetVector & 0xfffffffcL).U(32)
+    val mtvec = if p.enableBootStraps then Reg(UInt(32)) else RegInit(BigInt(p.resetVector & 0xfffffffcL).U(32))
     val mscratch = RegInit(0.U(32))
     val mepc = RegInit(0.U(32))
     val mcause = RegInit(0.U(32))
@@ -213,6 +218,8 @@ object Csr extends Generator[Parameters, UnitLayers, CsrIO, UnitProbe]:
     val selCValid = isCxx & (addrLo.bits(6, 2) === 0.B(5)) & (addrLo.bits(1, 0) =/= 3.B(2))
     val selFValid = isFxx & (addrLo.bits(7, 3) === 2.B(5)) &
       (addrLo.bits(2, 0).asUInt >= 1.U(3)) & (addrLo.bits(2, 0).asUInt <= 5.U(3))
+    val selMimpid = if p.enableBootStraps then isFxx & (addrLo === 0x13.B(8)) else false.B
+    val selMhartid = if p.enableBootStraps then isFxx & (addrLo === 0x14.B(8)) else false.B
     val selFflags = if p.enableFpu then io.address === 0x001.U(12) else false.B
     val selFrm = if p.enableFpu then io.address === 0x002.U(12) else false.B
     val selFcsr = if p.enableFpu then io.address === 0x003.U(12) else false.B
@@ -267,6 +274,8 @@ object Csr extends Generator[Parameters, UnitLayers, CsrIO, UnitProbe]:
       gatedCsr(selInstretHi, counters.io.instretCount.asBits.bits(63, 32).asUInt),
       gatedCsr(selTimeLo, io.timeValue.asBits.bits(31, 0).asUInt),
       gatedCsr(selTimeHi, io.timeValue.asBits.bits(63, 32).asUInt),
+      gatedCsr(selMimpid, if p.enableBootStraps then io.mimpid.get else 0.U(32)),
+      gatedCsr(selMhartid, if p.enableBootStraps then io.hartId.get else 0.U(32)),
       gatedCsr(selFflags, if p.enableFpu then (0.B(27) ## fpFlags.get.asBits).asUInt else 0.U(32)),
       gatedCsr(selFrm, if p.enableFpu then (0.B(29) ## fpFrmReg.get.asBits).asUInt else 0.U(32)),
       gatedCsr(selFcsr, if p.enableFpu then (0.B(24) ## fpFrmReg.get.asBits ## fpFlags.get.asBits).asUInt else 0.U(32))
@@ -365,7 +374,7 @@ object Csr extends Generator[Parameters, UnitLayers, CsrIO, UnitProbe]:
     counterEnable := counterEnableNext
     interruptEnables := interruptEnablesNext
     inhibit := inhibitNext
-    mtvec := mtvecNext
+    mtvec := (if p.enableBootStraps then io.reset.asBool.?(mtvecReset, mtvecNext) else mtvecNext)
     mscratch := mscratchNext
     mepc := mepcNext
     mcause := mcauseNext
@@ -394,24 +403,25 @@ object Csr extends Generator[Parameters, UnitLayers, CsrIO, UnitProbe]:
       (0.B(10) ## twNext.asBits ## 0.B(3) ## mprvNext.asBits ## 0.B(4) ##
         mppUserNext.?(0.B(2), 3.B(2)) ## 0.B(3) ## mpieNext.asBits ## 0.B(3) ## mieNext.asBits ## 0.B(3)).asUInt
     else (0.B(19) ## 3.B(2) ## 0.B(3) ## mpieNext.asBits ## 0.B(3) ## mieNext.asBits ## 0.B(3)).asUInt
-    io.statusTrace.before := status
-    io.statusTrace.after := nextStatus
-    io.statusTrace.writeMask := 0.U(32)
-    io.epcTrace.before := mepc
-    io.epcTrace.after := mepcNext
-    io.epcTrace.writeMask := 0.U(32)
-    io.causeTrace.before := mcause
-    io.causeTrace.after := mcauseNext
-    io.causeTrace.writeMask := 0.U(32)
-    io.valueTrace.before := mtval
-    io.valueTrace.after := mtvalNext
-    io.valueTrace.writeMask := 0.U(32)
-    io.cycleTrace.before := counters.io.cycleCount
-    io.cycleTrace.after := counters.io.cycleCount
-    io.cycleTrace.writeMask := 0.U(64)
-    io.instretTrace.before := counters.io.instretCount
-    io.instretTrace.after := counters.io.instretCount
-    io.instretTrace.writeMask := 0.U(64)
+    if p.enableTrace then
+      io.statusTrace.get.before := status
+      io.statusTrace.get.after := nextStatus
+      io.statusTrace.get.writeMask := 0.U(32)
+      io.epcTrace.get.before := mepc
+      io.epcTrace.get.after := mepcNext
+      io.epcTrace.get.writeMask := 0.U(32)
+      io.causeTrace.get.before := mcause
+      io.causeTrace.get.after := mcauseNext
+      io.causeTrace.get.writeMask := 0.U(32)
+      io.valueTrace.get.before := mtval
+      io.valueTrace.get.after := mtvalNext
+      io.valueTrace.get.writeMask := 0.U(32)
+      io.cycleTrace.get.before := counters.io.cycleCount
+      io.cycleTrace.get.after := counters.io.cycleCount
+      io.cycleTrace.get.writeMask := 0.U(64)
+      io.instretTrace.get.before := counters.io.instretCount
+      io.instretTrace.get.after := counters.io.instretCount
+      io.instretTrace.get.writeMask := 0.U(64)
     io.writeMask := 0.U(32)
     io.writtenData := io.readData
     val epcMask = (if p.enableC then 0xfffffffeL else 0xfffffffcL).U(32)
@@ -424,7 +434,7 @@ object Csr extends Generator[Parameters, UnitLayers, CsrIO, UnitProbe]:
       when(sel300) {
         io.writeMask := statusMask
         io.writtenData := nextStatus
-        io.statusTrace.writeMask := statusMask
+        if p.enableTrace then io.statusTrace.get.writeMask := statusMask
       }
       when(sel304) { io.writeMask := 0x888.U(32); io.writtenData := interruptEnablesNext }
       when(sel305) { io.writeMask := 0xfffffffdL.U(32); io.writtenData := mtvecNext }
@@ -434,64 +444,65 @@ object Csr extends Generator[Parameters, UnitLayers, CsrIO, UnitProbe]:
       when(sel341) {
         io.writeMask := epcMask
         io.writtenData := mepcNext
-        io.epcTrace.writeMask := epcMask
+        if p.enableTrace then io.epcTrace.get.writeMask := epcMask
       }
       when(sel342) {
         io.writeMask := 0xffffffffL.U(32)
         io.writtenData := mcauseNext
-        io.causeTrace.writeMask := 0xffffffffL.U(32)
+        if p.enableTrace then io.causeTrace.get.writeMask := 0xffffffffL.U(32)
       }
       when(sel343) {
         io.writeMask := 0xffffffffL.U(32)
         io.writtenData := mtvalNext
-        io.valueTrace.writeMask := 0xffffffffL.U(32)
+        if p.enableTrace then io.valueTrace.get.writeMask := 0xffffffffL.U(32)
       }
       when(io.protectionSelected) { io.writeMask := protectionMask; io.writtenData := protectionAfter }
       if p.enableFpu then
         when(selFflags) {
           io.writeMask := 0x1f.U(32)
           io.writtenData := (0.B(27) ## fpFlagsNext.get.asBits).asUInt
-          io.statusTrace.writeMask := 0x80006000L.U(32)
+          if p.enableTrace then io.statusTrace.get.writeMask := 0x80006000L.U(32)
         }
         when(selFrm) {
           io.writeMask := 0x7.U(32)
           io.writtenData := (0.B(29) ## fpFrmNext.get.asBits).asUInt
-          io.statusTrace.writeMask := 0x80006000L.U(32)
+          if p.enableTrace then io.statusTrace.get.writeMask := 0x80006000L.U(32)
         }
         when(selFcsr) {
           io.writeMask := 0xff.U(32)
           io.writtenData := (0.B(24) ## fpFrmNext.get.asBits ## fpFlagsNext.get.asBits).asUInt
-          io.statusTrace.writeMask := 0x80006000L.U(32)
+          if p.enableTrace then io.statusTrace.get.writeMask := 0x80006000L.U(32)
         }
       when(counters.io.writeCycle | counters.io.writeInstret) {
         io.writeMask := 0xffffffffL.U(32)
         io.writtenData := writeData
       }
     }
-    if p.enableFpu then
-      when(io.fpStateDirty.get) { io.statusTrace.writeMask := 0x80006000L.U(32) }
-    val counterMask = counters.io.high.?(BigInt("ffffffff00000000", 16).U(64), 0xffffffffL.U(64))
-    when(counters.io.writeCycle) {
-      io.cycleTrace.writeMask := counterMask
-      io.cycleTrace.after := counters.io.high.?(
-        (writeData.asBits ## counters.io.cycleCount.asBits.bits(31, 0)).asUInt,
-        (counters.io.cycleCount.asBits.bits(63, 32) ## writeData.asBits).asUInt)
-    }
-    when(counters.io.writeInstret) {
-      io.instretTrace.writeMask := counterMask
-      io.instretTrace.after := counters.io.high.?(
-        (writeData.asBits ## counters.io.instretCount.asBits.bits(31, 0)).asUInt,
-        (counters.io.instretCount.asBits.bits(63, 32) ## writeData.asBits).asUInt)
-    }
-    when(io.mret & !io.trap) {
-      io.statusTrace.writeMask := (if p.protectedMode then
-        (0x1888.B(32) | mppUser.?(0x20000.B(32), 0.B(32))).asUInt else 0x88.U(32))
-    }
-    if p.protectedMode then
-      when(io.debugRestore & io.debugUser) { io.statusTrace.writeMask := 0x20000.U(32) }
-    when(io.trap) {
-      io.statusTrace.writeMask := (if p.protectedMode then 0x1888L else 0x88L).U(32)
-      io.epcTrace.writeMask := epcMask
-      io.causeTrace.writeMask := 0xffffffffL.U(32)
-      io.valueTrace.writeMask := 0xffffffffL.U(32)
-    }
+    if p.enableTrace then
+      if p.enableFpu then
+        when(io.fpStateDirty.get) { io.statusTrace.get.writeMask := 0x80006000L.U(32) }
+      val counterMask = counters.io.high.?(BigInt("ffffffff00000000", 16).U(64), 0xffffffffL.U(64))
+      when(counters.io.writeCycle) {
+        io.cycleTrace.get.writeMask := counterMask
+        io.cycleTrace.get.after := counters.io.high.?(
+          (writeData.asBits ## counters.io.cycleCount.asBits.bits(31, 0)).asUInt,
+          (counters.io.cycleCount.asBits.bits(63, 32) ## writeData.asBits).asUInt)
+      }
+      when(counters.io.writeInstret) {
+        io.instretTrace.get.writeMask := counterMask
+        io.instretTrace.get.after := counters.io.high.?(
+          (writeData.asBits ## counters.io.instretCount.asBits.bits(31, 0)).asUInt,
+          (counters.io.instretCount.asBits.bits(63, 32) ## writeData.asBits).asUInt)
+      }
+      when(io.mret & !io.trap) {
+        io.statusTrace.get.writeMask := (if p.protectedMode then
+          (0x1888.B(32) | mppUser.?(0x20000.B(32), 0.B(32))).asUInt else 0x88.U(32))
+      }
+      if p.protectedMode then
+        when(io.debugRestore & io.debugUser) { io.statusTrace.get.writeMask := 0x20000.U(32) }
+      when(io.trap) {
+        io.statusTrace.get.writeMask := (if p.protectedMode then 0x1888L else 0x88L).U(32)
+        io.epcTrace.get.writeMask := epcMask
+        io.causeTrace.get.writeMask := 0xffffffffL.U(32)
+        io.valueTrace.get.writeMask := 0xffffffffL.U(32)
+      }

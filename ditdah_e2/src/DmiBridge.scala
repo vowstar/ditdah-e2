@@ -12,14 +12,24 @@ object DitDahE2DmiBridge extends Generator[Parameters, UnitLayers, DitDahE2DmiBr
   override def moduleName(p: Parameters): String = "DitDahE2DmiBridge"
   def architecture(p: Parameters) =
     val io = summon[Interface[DitDahE2DmiBridgeIO]]
-    val tapReset = DebugReset.release(io.tck, io.reset)
-    val systemReset = DebugReset.release(io.clock, io.reset)
+    val tckEff =
+      if p.enableDft then
+        val clkMux = ClockMux.instantiate(p)
+        clkMux.io.select := io.testMode.get
+        clkMux.io.clk0 := io.tck
+        clkMux.io.clk1 := io.clock
+        val clkWire = Wire(new DebugReset.ClockSignal)
+        clkWire.value := clkMux.io.out
+        clkWire.value
+      else io.tck
+    val tapReset = DebugReset.release(tckEff, io.reset, io.testMode)
+    val systemReset = DebugReset.release(io.clock, io.reset, io.testMode)
     val acknowledged = Wire(Bool())
     val responsePayload = Wire(Bits(34))
     val obsReqMeta = Wire(Bool())
     val obsReqSync = Wire(Bool())
     val obsWaiting = Wire(Bool())
-    val (requestToggle, requestPayload, obsBusy, obsAckMeta, obsAckSync) = ClockScope.posedge(io.tck) {
+    val (requestToggle, requestPayload, obsBusy, obsAckMeta, obsAckSync) = ClockScope.posedge(tckEff) {
       ResetScope.asyncActiveHigh(tapReset) {
         val toggle = RegInit(false.B)
         val payload = RegInit(0.B(41))

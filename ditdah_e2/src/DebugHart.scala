@@ -14,7 +14,14 @@ object DebugHart extends Generator[DebugHartParameters, DebugHartLayers, DebugHa
     val io = summon[Interface[DebugHartIO]]
     given ClockScope = ClockScope.posedge(io.clock)
     given ResetScope = ResetScope.syncActiveHigh(io.reset)
-    val halted = RegInit(false.B)
+    val activeResetVector = if p.enableBootStraps then
+      (if p.enableC then (io.resetVector.get.asBits.bits(31, 1) ## 0.B(1)).asUInt
+       else (io.resetVector.get.asBits.bits(31, 2) ## 0.B(2)).asUInt)
+    else BigInt(p.resetVector).U(32)
+    val extResetHaltReq = io.resethaltreq.getOrElse(false.B)
+    val extWarmReset = io.warmReset.getOrElse(false.B)
+    val extWarmResetHeld = Option.when(p.enableWarmReset)(RegInit(false.B))
+    val halted = if p.enableBootStraps then Reg(Bool()) else RegInit(false.B)
     val stopping = RegInit(false.B)
     val stopCause = RegInit(0.U(3))
     val breakPc = Reg(UInt(32))
@@ -23,8 +30,8 @@ object DebugHart extends Generator[DebugHartParameters, DebugHartLayers, DebugHa
     val ebreakMachine = RegInit(false.B)
     val ebreakUser = RegInit(false.B)
     val user = RegInit(false.B)
-    val cause = RegInit(0.U(3))
-    val dpc = RegInit(BigInt(p.resetVector).U(32))
+    val cause = if p.enableBootStraps then Reg(UInt(3)) else RegInit(0.U(3))
+    val dpc = if p.enableBootStraps then Reg(UInt(32)) else RegInit(BigInt(p.resetVector).U(32))
     val resetPending = RegInit(false.B)
     val resetting = RegInit(false.B)
     val resetEvent = RegInit(false.B)
@@ -45,7 +52,9 @@ object DebugHart extends Generator[DebugHartParameters, DebugHartLayers, DebugHa
     val control = io.debug.control
     val request = io.debug.request.bits
     val resetRequest = control.active & control.reset
-    val resetBusy = resetPending | resetting | resetRequest
+    val dmResetBusy = resetPending | resetting | resetRequest
+    val warmResetBusy = if p.enableWarmReset then extWarmReset | extWarmResetHeld.get else false.B
+    val resetBusy = dmResetBusy | warmResetBusy
     val haltRequest = control.active & control.halt
     val stepComplete = stepping & io.core.completed
     val haltNeeded = stopping | haltRequest | io.core.breakpoint | stepComplete
@@ -72,7 +81,7 @@ object DebugHart extends Generator[DebugHartParameters, DebugHartLayers, DebugHa
     io.debug.status.unavailable := resetBusy
     io.debug.status.resetEvent := resetEvent
     io.debug.status.resumeAck := resumeAck
-    io.debug.status.resetPending := resetBusy
+    io.debug.status.resetPending := dmResetBusy
     resetEvent := false.B
     resumeAck := false.B
     when(!halted & haltNeeded & !resetBusy) {
@@ -317,7 +326,7 @@ object DebugHart extends Generator[DebugHartParameters, DebugHartLayers, DebugHa
     }
     when(cancelInjection) { pendingIssue := false.B }
     when(resetRequest) { resetPending := true.B }
-    when(resetBusy & !resetting & io.core.empty & io.core.fetchIdle & !sending & !waiting &
+    when(dmResetBusy & !resetting & !warmResetBusy & io.core.empty & io.core.fetchIdle & !sending & !waiting &
       !injecting & !pendingIssue & io.core.injectedIdle) {
       resetting := true.B
       halted := false.B
@@ -328,14 +337,51 @@ object DebugHart extends Generator[DebugHartParameters, DebugHartLayers, DebugHa
       ebreakUser := false.B
       user := false.B
       cause := 0.U(3)
-      dpc := BigInt(p.resetVector).U(32)
+      dpc := activeResetVector
       cancelInjection := false.B
     }
+    val resetHalt = (control.active & control.haltOnReset) | extResetHaltReq
     when(resetting & !resetRequest) {
       resetting := false.B
       resetPending := false.B
       resetEvent := true.B
-      halted := haltRequest | (control.active & control.haltOnReset)
-      when(control.active & control.haltOnReset) { cause := 5.U(3) }
-      when(haltRequest & !control.haltOnReset) { cause := 3.U(3) }
+      halted := haltRequest | resetHalt
+      when(resetHalt) { cause := 5.U(3) }
+      when(haltRequest & !resetHalt) { cause := 3.U(3) }
     }
+    if p.enableWarmReset then
+      when(extWarmReset) {
+        when(injecting & owner & control.active) {
+          responding := true.B
+          response.data := 0.U(32)
+          response.error := 4.U(3)
+          response.dataValid := false.B
+        }
+        injecting := false.B
+        pendingIssue := false.B
+        cancelInjection := false.B
+        halted := false.B
+        stopping := false.B
+        stepping := false.B
+        step := false.B
+        ebreakMachine := false.B
+        ebreakUser := false.B
+        user := false.B
+        cause := 0.U(3)
+        dpc := activeResetVector
+        resetEvent := false.B
+        extWarmResetHeld.get := true.B
+      }
+      when(extWarmResetHeld.get & !extWarmReset & !resetRequest & !resetting & !sending & !waiting) {
+        extWarmResetHeld.get := false.B
+        resetEvent := true.B
+        halted := haltRequest | resetHalt
+        when(resetHalt) { cause := 5.U(3) }
+        when(haltRequest & !resetHalt) { cause := 3.U(3) }
+      }
+    if p.enableBootStraps then
+      when(io.reset.asBool) {
+        halted := extResetHaltReq
+        cause := extResetHaltReq.?(5.U(3), 0.U(3))
+        dpc := activeResetVector
+      }

@@ -15,6 +15,8 @@ class DebugTransportIO(p: Parameters) extends HWBundle(p):
   val reset = Flipped(new ResetBundle)
   val jtag = Flipped(new JtagBundle)
   val dmi = Aligned(new DmiPort)
+  val testMode = Option.when(p.enableDft)(Flipped(Bool()))
+  val jtagIdcode = Option.when(p.enableBootStraps)(Flipped(UInt(32)))
 
 @generator
 object DitDahE2DebugTransport extends Generator[Parameters, UnitLayers, DebugTransportIO, UnitProbe]:
@@ -28,6 +30,12 @@ object DitDahE2DebugTransport extends Generator[Parameters, UnitLayers, DebugTra
     dtm.io.trstN := io.jtag.trstN
     dtm.io.tms := io.jtag.tms
     dtm.io.tdi := io.jtag.tdi
+    if p.enableDft then
+      dtm.io.scanClock.get := io.clock.clock
+      dtm.io.testMode.get := io.testMode.get
+      bridge.io.testMode.get := io.testMode.get
+    if p.enableBootStraps then
+      dtm.io.jtagIdcode.get := io.jtagIdcode.get
     io.jtag.tdo := dtm.io.tdo
     io.jtag.tdoEnable := dtm.io.tdoEnable
     bridge.io.clock := io.clock.clock
@@ -36,7 +44,8 @@ object DitDahE2DebugTransport extends Generator[Parameters, UnitLayers, DebugTra
     bridge.io.upstream :<>= dtm.io.dmi
     io.dmi :<>= bridge.io.downstream
 
-  def connect(p: Parameters, clock: Ref[ClockBundle], reset: Ref[ResetBundle], pins: Ref[JtagBundle], dmi: Ref[DmiPort])
+  def connect(p: Parameters, clock: Ref[ClockBundle], reset: Ref[ResetBundle], pins: Ref[JtagBundle], dmi: Ref[DmiPort],
+              testMode: Option[Referable[Bool]] = None, jtagIdcode: Option[Referable[UInt]] = None)
              (using Arena, Context, Block, InstanceContext): Unit =
     val transport = DitDahE2DebugTransport.instantiate(p)
     transport.io.clock :<= clock
@@ -45,6 +54,8 @@ object DitDahE2DebugTransport extends Generator[Parameters, UnitLayers, DebugTra
     transport.io.jtag.trstN := pins.trstN
     transport.io.jtag.tms := pins.tms
     transport.io.jtag.tdi := pins.tdi
+    if p.enableDft then transport.io.testMode.get := testMode.get
+    if p.enableBootStraps then transport.io.jtagIdcode.get := jtagIdcode.get
     pins.tdo := transport.io.jtag.tdo
     pins.tdoEnable := transport.io.jtag.tdoEnable
     dmi :<>= transport.io.dmi

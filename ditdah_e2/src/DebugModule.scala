@@ -143,6 +143,11 @@ object DebugModule extends Generator[Parameters, UnitLayers, DebugModuleIO, Unit
     }
     when(io.hart.request.valid & io.hart.request.ready) { issued := true.B }
     when(active & busy & !needsHart) { busy := false.B }
+    if p.enableWarmReset then
+      when(active & busy & needsHart & !issued & io.hart.status.unavailable) {
+        busy := false.B
+        when(error === 0.U(3)) { error := 4.U(3) }
+      }
     when(commandComplete) {
       busy := false.B
       issued := false.B

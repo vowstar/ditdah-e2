@@ -14,8 +14,14 @@ object Fetch extends Generator[Parameters, UnitLayers, FetchIO, UnitProbe]:
     val io = summon[Interface[FetchIO]]
     given ClockScope = ClockScope.posedge(io.clock)
     given ResetScope = ResetScope.syncActiveHigh(io.reset)
-    val assemblyPc = RegInit(BigInt(p.resetVector).U(32))
-    val nextWord = RegInit(BigInt(p.resetVector & 0xfffffffcL).U(32))
+    val resetPc = if p.enableBootStraps then
+      (if p.enableC then (io.resetVector.get.asBits.bits(31, 1) ## 0.B(1)).asUInt
+       else (io.resetVector.get.asBits.bits(31, 2) ## 0.B(2)).asUInt)
+    else BigInt(p.resetVector).U(32)
+    val resetWord = if p.enableBootStraps then (io.resetVector.get.asBits.bits(31, 2) ## 0.B(2)).asUInt
+                    else BigInt(p.resetVector & 0xfffffffcL).U(32)
+    val assemblyPc = if p.enableBootStraps then Reg(UInt(32)) else RegInit(BigInt(p.resetVector).U(32))
+    val nextWord = if p.enableBootStraps then Reg(UInt(32)) else RegInit(BigInt(p.resetVector & 0xfffffffcL).U(32))
     val outstanding = RegInit(false.B)
     val discarded = RegInit(false.B)
     val held = RegInit(false.B)
@@ -126,3 +132,8 @@ object Fetch extends Generator[Parameters, UnitLayers, FetchIO, UnitProbe]:
       assemblyPc := nextTarget
       nextWord := redirectOffer.?(targetWordNext, targetWord)
     }
+    if p.enableBootStraps then
+      when(io.reset.asBool) {
+        assemblyPc := resetPc
+        nextWord := resetWord
+      }

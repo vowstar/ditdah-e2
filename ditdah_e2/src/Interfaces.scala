@@ -67,12 +67,19 @@ class InterruptLevels extends Bundle:
   val timer = Aligned(Bool())
   val external = Aligned(Bool())
 
-class CoreStatus extends Bundle:
+class DftBundle extends Bundle:
+  val testMode = Aligned(Bool())
+  val scanEnable = Aligned(Bool())
+
+class CoreStatus(enableExtended: Boolean = false) extends Bundle:
   val sleeping = Aligned(Bool())
   val loadUse = Aligned(Bool())
   val forward = Aligned(Bool())
   val redirect = Aligned(Bool())
   val memoryWait = Aligned(Bool())
+  val halted = Option.when(enableExtended)(Aligned(Bool()))
+  val lockup = Option.when(enableExtended)(Aligned(Bool()))
+  val debugWake = Option.when(enableExtended)(Aligned(Bool()))
 
 class TimerStatus extends Bundle:
   val timeValue = Aligned(UInt(64))
@@ -207,6 +214,7 @@ class Retirement extends Bundle:
 class FetchIO(p: Parameters) extends HWBundle(p):
   val clock = Flipped(Clock())
   val reset = Flipped(Reset())
+  val resetVector = Option.when(p.enableBootStraps)(Flipped(UInt(32)))
   val machine = Flipped(Bool())
   val redirect = Flipped(Bool())
   val redirectRequest = Flipped(Bool())
@@ -220,7 +228,17 @@ class FetchIO(p: Parameters) extends HWBundle(p):
 
 class CoreIO(p: Parameters) extends HWBundle(p):
   val clock = Flipped(new ClockBundle)
+  val aonClock = Option.when(p.enableAlwaysOnClock)(Flipped(new ClockBundle))
   val reset = Flipped(new ResetBundle)
+  val warmReset = Option.when(p.enableWarmReset)(Flipped(new ResetBundle))
+  val dft = Option.when(p.enableDft)(Flipped(new DftBundle))
+  val resetVector = Option.when(p.enableBootStraps)(Flipped(UInt(32)))
+  val resethaltreq = Option.when(p.enableBootStraps && p.enableDebug)(Flipped(Bool()))
+  val hartId = Option.when(p.enableBootStraps)(Flipped(UInt(32)))
+  val mimpid = Option.when(p.enableBootStraps)(Flipped(UInt(32)))
+  val jtagIdcode = Option.when(p.enableBootStraps && p.enableJtag)(Flipped(UInt(32)))
+  val nmi = Option.when(p.enableNmi)(Flipped(Bool()))
+  val nmiVector = Option.when(p.enableNmi)(Flipped(UInt(32)))
   val dmi = Option.when(p.enableDebug && !p.enableJtag)(Flipped(new DmiPort))
   val jtag = Option.when(p.enableJtag)(Flipped(new JtagBundle))
   val systemReset = Option.when(p.enableDebug)(Aligned(new ResetBundle))
@@ -235,8 +253,8 @@ class CoreIO(p: Parameters) extends HWBundle(p):
   val itcm = Option.when(p.enableTcm && p.itcmSize > 0)(Aligned(new TcmPort))
   val dtcm = Option.when(p.enableTcm && p.dtcmSize > 0)(Aligned(new TcmPort))
   val systemBus = Option.when(p.enableSba)(Aligned(new MemoryPort))
-  val retire = Aligned(new Retirement)
-  val debugExecution = Option.when(p.enableDebug)(Aligned(new InjectedRetirement))
-  val interrupt = Aligned(new InterruptEvent)
-  val mulDiv = Aligned(new ArithmeticActivity)
-  val status = Aligned(new CoreStatus)
+  val retire = Option.when(p.enableTrace)(Aligned(new Retirement))
+  val debugExecution = Option.when(p.enableDebug && p.enableTrace)(Aligned(new InjectedRetirement))
+  val interrupt = Option.when(p.enableTrace)(Aligned(new InterruptEvent))
+  val mulDiv = Option.when(p.enableTrace)(Aligned(new ArithmeticActivity))
+  val status = Aligned(new CoreStatus(p.enableCoreStatus))

@@ -15,7 +15,11 @@ case class Parameters(resetVector: Long = 0, enableM: Boolean = true, enableC: B
                       enableTcm: Boolean = false,
                       itcmBase: Long = 0x00010000L, itcmSize: Long = 0x00004000L,
                       dtcmBase: Long = 0x20010000L, dtcmSize: Long = 0x00008000L,
-                      enableFpu: Boolean = false, iCacheBytes: Int = 0) extends Parameter:
+                      enableFpu: Boolean = false, iCacheBytes: Int = 0,
+                      enableTrace: Boolean = true, enableDft: Boolean = false,
+                      enableWarmReset: Boolean = false, enableBootStraps: Boolean = false,
+                      enableNmi: Boolean = false, enableAlwaysOnClock: Boolean = false,
+                      enableCoreStatus: Boolean = false) extends Parameter:
   require(resetVector >= 0 && resetVector <= 0xffffffffL, "resetVector must fit RV32")
   require((resetVector & (if enableC then 1 else 3)) == 0, "resetVector must satisfy instruction alignment")
   require(Set(1, 2, 4).contains(multiplyBitsPerCycle), "multiplyBitsPerCycle must be one, two or four")
@@ -25,7 +29,7 @@ case class Parameters(resetVector: Long = 0, enableM: Boolean = true, enableC: B
   require(!enableJtag || enableDebug, "JTAG transport requires Debug")
   require(jtagIdcode.forall(id => id > 0 && id <= 0xffffffffL && (id & 1) == 1),
     "JTAG IDCODE must be an odd unsigned 32-bit value")
-  require(!enableJtag || jtagIdcode.nonEmpty, "JTAG transport requires an explicit IDCODE")
+  require(!enableJtag || enableBootStraps || jtagIdcode.nonEmpty, "JTAG transport requires an explicit IDCODE")
   require(Set(0, 4096, 8192).contains(iCacheBytes), "iCacheBytes must be 0, 4096, or 8192")
   if enableTcm then
     val tcmAlignMask = if iCacheBytes > 0 then 15L else 3L

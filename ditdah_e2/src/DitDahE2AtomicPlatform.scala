@@ -30,6 +30,10 @@ object DitDahE2AtomicPlatform extends Generator[PlatformParameters, PlatformLaye
   override def moduleName(p: PlatformParameters): String = "DitDahE2AtomicPlatform"
   def architecture(p: PlatformParameters) =
     require(p.core.enableA, "The atomic platform requires A instructions")
+    require(p.core.enableTrace, "DitDahE2AtomicPlatform requires enableTrace")
+    require(!p.core.enableDft && !p.core.enableWarmReset && !p.core.enableBootStraps &&
+      !p.core.enableNmi && !p.core.enableAlwaysOnClock && !p.core.enableCoreStatus,
+      "DitDahE2AtomicPlatform does not expose optional core control ports")
     require(p.ramSize <= Int.MaxValue, "Atomic SRAM size must fit the storage parameter")
     val io = summon[Interface[AtomicPlatformIO]]
     val core = DitDahE2.instantiate(p.core)
@@ -100,7 +104,7 @@ object DitDahE2AtomicPlatform extends Generator[PlatformParameters, PlatformLaye
     io.timer.timeValue := timer.io.timeValue
     io.timer.timerInterrupt := timer.io.timerInterrupt
     io.timer.softwareInterrupt := timer.io.softwareInterrupt
-    io.retire :<= core.io.retire
-    io.interrupt :<= core.io.interrupt
-    io.mulDiv :<= core.io.mulDiv
+    io.retire :<= core.io.retire.get
+    io.interrupt :<= core.io.interrupt.get
+    io.mulDiv :<= core.io.mulDiv.get
     io.status :<= core.io.status

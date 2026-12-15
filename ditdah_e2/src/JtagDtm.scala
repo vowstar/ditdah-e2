@@ -11,17 +11,28 @@ import me.jiuyang.zaozi.valuetpe.*
 object DitDahE2JtagDtm extends Generator[Parameters, UnitLayers, DitDahE2JtagDtmIO, UnitProbe]:
   override def moduleName(p: Parameters): String = "DitDahE2JtagDtm"
   def architecture(p: Parameters) =
-    require(p.jtagIdcode.nonEmpty, "JTAG transport requires an explicit IDCODE")
+    require(p.enableBootStraps || p.jtagIdcode.nonEmpty, "JTAG transport requires an explicit IDCODE")
     val io = summon[Interface[DitDahE2JtagDtmIO]]
+    val tckEff =
+      if p.enableDft then
+        val clkMux = ClockMux.instantiate(p)
+        clkMux.io.select := io.testMode.get
+        clkMux.io.clk0 := io.tck
+        clkMux.io.clk1 := io.scanClock.get
+        val clkWire = Wire(new DebugReset.ClockSignal)
+        clkWire.value := clkMux.io.out
+        clkWire.value
+      else io.tck
     val reset = Wire(new DebugReset.Signal)
-    reset.value := (io.reset.asBool | !io.trstN).asReset
-    val tapReset = DebugReset.release(io.tck, reset.value)
-    given ClockScope = ClockScope.posedge(io.tck)
+    reset.value := (if p.enableDft then (io.reset.asBool | (!io.trstN & !io.testMode.get)).asReset
+                    else (io.reset.asBool | !io.trstN).asReset)
+    val tapReset = DebugReset.release(tckEff, reset.value, io.testMode)
+    given ClockScope = ClockScope.posedge(tckEff)
     given ResetScope = ResetScope.asyncActiveHigh(tapReset)
     val state = RegInit(0.U(4))
     val irShift = RegInit(1.B(5))
     val drShift = RegInit(0.B(41))
-    val ir = ClockScope.negedge(io.tck) {
+    val ir = ClockScope.negedge(tckEff) {
       val value = RegInit(1.U(5))
       when(state === 0.U(4)) { value := 1.U(5) }
       when(state === 15.U(4)) { value := irShift.asUInt }
@@ -48,9 +59,11 @@ object DitDahE2JtagDtm extends Generator[Parameters, UnitLayers, DitDahE2JtagDtm
       responseData := io.dmi.response.bits.data
       when((sticky === 0.U(2)) & (completionStatus =/= 0.U(2))) { sticky := completionStatus }
     }
+    val activeIdcode = if p.enableBootStraps then (0.B(9) ## io.jtagIdcode.get.asBits.bits(31, 1) ## 1.B(1))
+                       else p.jtagIdcode.get.B(41)
     when(state === 3.U(4)) {
       drShift := 0.B(41)
-      when(ir === 1.U(5)) { drShift := p.jtagIdcode.get.B(41) }
+      when(ir === 1.U(5)) { drShift := activeIdcode }
       when(ir === 16.U(5)) { drShift := 0.B(9) ## dtmcs }
       when(ir === 17.U(5)) {
         drShift := address.asBits ## completing.?(io.dmi.response.bits.data, responseData).asBits ## captureStatus.asBits
@@ -83,7 +96,7 @@ object DitDahE2JtagDtm extends Generator[Parameters, UnitLayers, DitDahE2JtagDtm
       responseData := 0.U(32)
       address := 0.U(7)
     }
-    val tdo = ClockScope.negedge(io.tck) {
+    val tdo = ClockScope.negedge(tckEff) {
       val value = RegInit(false.B)
       value := (state === 11.U(4)).?(irShift.bit(0), (state === 4.U(4)) & drShift.bit(0))
       value
