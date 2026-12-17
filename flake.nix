@@ -182,7 +182,7 @@
           env.PYTHONDONTWRITEBYTECODE = "1";
         };
         devShells.release = pkgs.mkShell {
-          nativeBuildInputs = rtlTools ++ [ maven pkgs.python3 pkgs.verilator pkgs.reuse ];
+          nativeBuildInputs = rtlTools ++ [ maven pkgs.python3 pkgs.verilator pkgs.iverilog pkgs.reuse ];
           env.ZAOZI_JAR = jar;
           env.PYTHONDONTWRITEBYTECODE = "1";
         };

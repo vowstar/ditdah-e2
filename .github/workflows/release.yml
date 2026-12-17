@@ -64,7 +64,7 @@ jobs:
       - name: Cache Nix store
         uses: nix-community/cache-nix-action@7df957e333c1e5da7721f60227dbba6d06080569 # v7
         with:
-          primary-key: release-nix-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('flake.lock', 'flake.nix', 'nix/**') }}
+          primary-key: release-nix-ubuntu-24.04-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('flake.lock', 'flake.nix', 'nix/**', 'release/profiles.json') }}
           save: ${{ github.event_name == 'workflow_dispatch' && github.ref_name == github.event.repository.default_branch }}
           gc-max-store-size-linux: 14G
 
@@ -75,7 +75,7 @@ jobs:
           nix develop -L .#release --no-write-lock-file --profile "$RUNNER_TEMP/release-tools" \
             --command bash -euc '
               reuse lint
-              python3 -m unittest test.test_scripts.test_release
+              python3 -m unittest test.test_scripts.test_release test.test_scripts.test_tapeout_config test.test_scripts.test_platform_block
               python3 scripts/release.py build --version "$VERSION" --directory "$RUNNER_TEMP/release"
             '
 

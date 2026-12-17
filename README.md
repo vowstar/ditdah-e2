@@ -74,7 +74,7 @@ make syntheke-platform
 make software
 ```
 
-[Integration contracts](doc/microarchitecture.md) define stage ownership, memory completion and reset behavior; [Design objectives](doc/commercial_objectives.md) summarize positioning. [System bus access](doc/debug-system-bus.md) covers debugger use; [Local memory](doc/local-memory.md) covers banks, ROM boot and SRAM binding. `DitDahE2PlatformBlock` exports functional ports and keeps probes internal.
+[Integration contracts](doc/microarchitecture.md) define stage ownership, memory completion and reset behavior; [Design objectives](doc/commercial_objectives.md) summarize positioning. [System bus access](doc/debug-system-bus.md) covers debugger use; [Local memory](doc/local-memory.md) covers banks, ROM boot and SRAM binding; [Release RTL](doc/release.md) documents the four production profiles in `release/profiles.json`. `DitDahE2PlatformBlock` exports functional ports and keeps probes internal.
 
 ## Verify
 
