@@ -147,7 +147,7 @@
         softwareTools = [ crossCompiler crossCompiler.bintools python ];
         rtlTools = [ elaborate synthekePlatform pkgs.scala-cli pkgs.circt-install pkgs.mlir-install ];
         tools = rtlTools ++ [
-          pkgs.verilator pkgs.iverilog yosysWithSlang sbyWithSlang pkgs.z3 pkgs.reuse
+          pkgs.verilator pkgs.iverilog yosysWithSlang sbyWithSlang pkgs.z3 pkgs.bitwuzla pkgs.reuse
           pkgs.openocd pkgs.pkgsCross.riscv32-embedded.buildPackages.gdb debugHost
           python pkgs.tcl pkgs.gnumake maven ] ++ softwareTools;
       in {

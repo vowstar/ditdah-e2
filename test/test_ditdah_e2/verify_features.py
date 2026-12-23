@@ -679,22 +679,814 @@ int main(int argc, char **argv) {
 """
 
 
+RVC_CROSS_PAGE_ICACHE_ASM = r"""
+.section .text.init
+.option norelax
+.globl _start
+_start:
+  li sp, 0x20017f00
+  li s0, 0x20012000
+  la t0, trap_handler
+  csrw mtvec, t0
+
+  # Case A: 0x0FF0..0x0FFF cacheable (NAPOT X=1), 0x1000..0x100F denied (NAPOT X=0) in U-mode.
+  li t0, ((0x00000000 >> 2) | 0x01FF)
+  csrw pmpaddr0, t0
+  li t0, ((0x00001000 >> 2) | 0x0001)
+  csrw pmpaddr1, t0
+  li t0, ((0x20010000 >> 2) | 0x0FFF)
+  csrw pmpaddr2, t0
+  li t0, (0x1B << 16) | (0x18 << 8) | 0x1D
+  csrw pmpcfg0, t0
+  fence.i
+
+  la s2, after_case_a
+  li a0, 0
+  li t0, 0x00000FF0
+  csrw mepc, t0
+  li t0, 0x1800
+  csrc mstatus, t0
+  mret
+
+after_case_a:
+  sw a0, 0(s0)
+  addi s0, s0, 4
+
+  # Case B: NA4 X=0 at 0x1000, NAPOT X=1 on 0x0000..0x1FFF in U-mode.
+  li t0, (0x00001000 >> 2)
+  csrw pmpaddr0, t0
+  li t0, ((0x00000000 >> 2) | 0x03FF)
+  csrw pmpaddr1, t0
+  li t0, ((0x20010000 >> 2) | 0x0FFF)
+  csrw pmpaddr2, t0
+  li t0, (0x1B << 16) | (0x1D << 8) | 0x10
+  csrw pmpcfg0, t0
+  fence.i
+
+  # B1: Enter 0x0FFE straddle directly (0x0FF0..0x0FFF fills; 0x1000 denied with zero bus read).
+  la s2, after_case_b1
+  li a0, 0x42
+  li t0, 0x00000FFE
+  csrw mepc, t0
+  li t0, 0x1800
+  csrc mstatus, t0
+  mret
+
+after_case_b1:
+  sw a0, 0(s0)
+  addi s0, s0, 4
+
+  # B2: Execute 0x1004 inside partially-allowed 16B line 0x1000..0x100F (must bypass line fill).
+  la s2, after_case_b2
+  li a0, 0
+  li t0, 0x00001004
+  csrw mepc, t0
+  li t0, 0x1800
+  csrc mstatus, t0
+  mret
+
+after_case_b2:
+  sw a0, 0(s0)
+  addi s0, s0, 4
+
+  li t0, 0x20011ff0
+  sw s0, 0(t0)
+  li t1, 0xCAFEBABE
+  sw t1, 4(t0)
+1: j 1b
+
+.org 0x0FF0
+.option push
+.option rvc
+u_page_a:
+  c.li a0, 15
+  c.nop
+  c.nop
+  c.nop
+  c.nop
+  c.nop
+  c.nop
+.if (. - u_page_a) != 14
+  .error "u_page_a must reach 0x0FFE"
+.endif
+.option norvc
+straddle_0ffe:
+  addi a0, a0, 7
+.if (. - straddle_0ffe) != 4
+  .error "straddle_0ffe must be 4 bytes"
+.endif
+.option pop
+
+.org 0x1004
+.option push
+.option norvc
+u_partial_1004:
+  addi a0, zero, 0x333
+  ecall
+.option pop
+
+.org 0x1200
+.align 2
+trap_handler:
+  csrr t4, mcause
+  csrr t5, mepc
+  csrr t6, mtval
+  sw t4, 0(s0)
+  sw t5, 4(s0)
+  sw t6, 8(s0)
+  addi s0, s0, 12
+  csrw mepc, s2
+  li t4, 0x1800
+  csrs mstatus, t4
+  mret
+"""
+
+RVC_CROSS_PAGE_ICACHE_CPP = r"""
+#include "VDitDahE2.h"
+#include "verilated.h"
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+
+static uint8_t rom[0x10000], ram[0x10000];
+static uint32_t rd32(uint32_t a, bool &flt) {
+  uint32_t v = 0;
+  if (a < 0x10000u) memcpy(&v, rom + a, 4);
+  else if (a >= 0x20010000u && a < 0x20020000u) memcpy(&v, ram + (a - 0x20010000u), 4);
+  else flt = true;
+  return v;
+}
+static void wr32(uint32_t a, uint32_t d, uint8_t m, bool &flt) {
+  if (a >= 0x20010000u && a < 0x20020000u) {
+    uint32_t off = a - 0x20010000u;
+    for (int b = 0; b < 4; b++) if (m & (1u << b)) ram[off + b] = (d >> (8 * b)) & 0xFF;
+  } else flt = true;
+}
+int main(int argc, char **argv) {
+  FILE *f = fopen(argv[1], "rb"); if (!f) return 1;
+  size_t n = fread(rom, 1, sizeof(rom), f); (void)n; fclose(f);
+  VDitDahE2 dut;
+  dut.reset_reset = 1; dut.msip_lines = 0; dut.mtip_lines = 0; dut.meip_lines = 0; dut.timeValue = 0;
+  dut.instruction_request_ready = 1; dut.instruction_response_valid = 0;
+  dut.data_request_ready = 1; dut.data_response_valid = 0;
+  for (int i = 0; i < 4; i++) { dut.clock_clock = 0; dut.eval(); dut.clock_clock = 1; dut.eval(); }
+  dut.reset_reset = 0;
+  bool ip = false, iflt = false, dp = false, dflt = false;
+  uint32_t ir = 0, dr = 0;
+  int reads_0ff0_line = 0, reads_1000 = 0, reads_1004 = 0, straddle_faults = 0;
+  bool done = false;
+  for (int c = 0; c < 100000; c++) {
+    dut.clock_clock = 0;
+    dut.instruction_request_ready = !ip; dut.data_request_ready = 1;
+    dut.instruction_response_valid = ip ? 1 : 0; dut.instruction_response_bits_data = ir; dut.instruction_response_bits_fault = iflt ? 1 : 0;
+    dut.data_response_valid = dp ? 1 : 0; dut.data_response_bits_data = dr; dut.data_response_bits_fault = dflt ? 1 : 0;
+    dut.eval();
+    if (dut.retire_valid && dut.retire_trap && dut.retire_cause == 1u) {
+      if (dut.retire_pc != 0x0FFEu || dut.retire_tval != 0x1000u ||
+          dut.retire_csrMepc_after != 0x0FFEu || dut.retire_csrMtval_after != 0x1000u) {
+        fprintf(stderr, "straddle trap mismatch pc=%08x tval=%08x mepc=%08x mtval=%08x\n",
+                dut.retire_pc, dut.retire_tval, dut.retire_csrMepc_after, dut.retire_csrMtval_after);
+        return 5;
+      }
+      straddle_faults++;
+    }
+    bool nip = ip && !dut.instruction_response_ready, nif = iflt; uint32_t nir = ir;
+    if (!nip && dut.instruction_request_valid && dut.instruction_request_ready) {
+      uint32_t a = dut.instruction_request_bits_address & ~3u;
+      if (a >= 0x0FF0u && a <= 0x0FFCu) reads_0ff0_line++;
+      if (a == 0x1000u) reads_1000++;
+      if (a == 0x1004u) reads_1004++;
+      nip = true; nif = false; nir = rd32(a, nif);
+    }
+    bool ndp = dp && !dut.data_response_ready, ndf = dflt; uint32_t ndr = dr;
+    if (!ndp && dut.data_request_valid && dut.data_request_ready) {
+      ndp = true; ndf = false; uint32_t a = dut.data_request_bits_address & ~3u;
+      if (dut.data_request_bits_write) wr32(a, dut.data_request_bits_data, dut.data_request_bits_mask, ndf);
+      else ndr = rd32(a, ndf);
+    }
+    dut.clock_clock = 1; dut.eval();
+    ip = nip; iflt = nif; ir = nir; dp = ndp; dflt = ndf; dr = ndr;
+    uint32_t flag = 0; memcpy(&flag, ram + 0x1ff4, 4);
+    if (flag == 0xCAFEBABEu) { done = true; break; }
+  }
+  if (!done) return 2;
+  const uint32_t exp[12] = {
+    1u, 0x0FFEu, 0x1000u, 15u,
+    1u, 0x0FFEu, 0x1000u, 0x42u,
+    8u, 0x1008u, 0u, 0x333u
+  };
+  for (int i = 0; i < 12; i++) {
+    uint32_t v; memcpy(&v, ram + 0x2000 + i * 4, 4);
+    if (v != exp[i]) { fprintf(stderr, "sig[%d]=%08x exp=%08x\n", i, v, exp[i]); return 3; }
+  }
+  if (reads_1000 != 0 || reads_0ff0_line != 8 || reads_1004 < 1 || straddle_faults != 2) {
+    fprintf(stderr, "counts line=%d r1000=%d r1004=%d faults=%d\n",
+            reads_0ff0_line, reads_1000, reads_1004, straddle_faults);
+    return 4;
+  }
+  printf("PASS rvc_cross_page_icache line=%d r1000=%d r1004=%d faults=%d\n",
+         reads_0ff0_line, reads_1000, reads_1004, straddle_faults);
+  return 0;
+}
+"""
+
+RVC_CROSS_PAGE_BTB_ASM = r"""
+.section .text.init
+.option norelax
+.globl _start
+_start:
+  li sp, 0x20017f00
+  li s0, 0x20012000
+  la t0, trap_handler
+  csrw mtvec, t0
+
+  # Case A: 16-bit backward c.beqz at 0x0FFE (BTB train, hits, and mispredict exit to 0x1000).
+  li a0, 5
+  li a1, 0
+  la s3, done_2a
+  li t0, 0x00000FF2
+  jr t0
+
+done_2a:
+  sw a1, 0(s0)
+  sw a0, 4(s0)
+  addi s0, s0, 8
+
+  # Copy 32-bit straddling backward bne template into 0x0FF0..0x100F and clear BTB with fence.i.
+  li t0, 0x1400
+  li t1, 0x0FF0
+  li t2, 8
+copy_2b:
+  lw t3, 0(t0)
+  sw t3, 0(t1)
+  addi t0, t0, 4
+  addi t1, t1, 4
+  addi t2, t2, -1
+  bne t2, zero, copy_2b
+  fence.i
+
+  # Case B: 32-bit straddling backward bne at 0x0FFE..0x1001 (BTB train, hits, and exit to 0x1002).
+  li a0, 5
+  li a1, 0
+  la s3, done_2b
+  li t0, 0x00000FF6
+  jr t0
+
+done_2b:
+  sw a1, 0(s0)
+  sw a0, 4(s0)
+  addi s0, s0, 8
+
+  # Case C: Arm bus fault on 3rd fetch of 0x1000 so BTB holds a live entry for 0x0FFE when 0x1000 faults.
+  fence.i
+  li t0, 0x20013000
+  li t1, 3
+  sw t1, 0(t0)
+  li a0, 5
+  li a1, 0
+  la s2, done_2c
+  li t0, 0x00000FF6
+  jr t0
+
+done_2c:
+  sw a1, 0(s0)
+  sw a0, 4(s0)
+  addi s0, s0, 8
+
+  li t0, 0x20011ff0
+  sw s0, 0(t0)
+  li t1, 0xCAFEBABE
+  sw t1, 4(t0)
+1: j 1b
+
+.org 0x0FF0
+.option push
+.option rvc
+page_2a_base:
+  c.nop
+loop_2a:
+  c.addi a1, 1
+  c.addi a0, -1
+.option norvc
+  sltiu s1, a0, 1
+.option rvc
+  c.nop
+  c.nop
+br_2a_0ffe:
+  c.beqz s1, loop_2a
+.org 0x1000
+after_2a_1000:
+  c.jr s3
+.option pop
+
+.org 0x1200
+.align 2
+trap_handler:
+  csrr t4, mcause
+  csrr t5, mepc
+  csrr t6, mtval
+  sw t4, 0(s0)
+  sw t5, 4(s0)
+  sw t6, 8(s0)
+  addi s0, s0, 12
+  li t4, 0x20013000
+  sw zero, 0(t4)
+  csrw mepc, s2
+  li t4, 0x1800
+  csrs mstatus, t4
+  mret
+
+.org 0x1400
+.option push
+.option rvc
+template_2b:
+  c.nop
+  c.nop
+  c.nop
+loop_2b_tpl:
+  c.addi a1, 1
+  c.addi a0, -1
+  c.nop
+  c.nop
+br_2b_tpl:
+.option norvc
+  bne a0, zero, loop_2b_tpl
+.org 0x1412
+.option rvc
+  c.jr s3
+  c.nop
+  c.nop
+  c.nop
+  c.nop
+  c.nop
+  c.nop
+.option pop
+"""
+
+RVC_CROSS_PAGE_BTB_CPP = r"""
+#include "VDitDahE2.h"
+#include "verilated.h"
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+
+static uint8_t rom[0x10000], ram[0x10000];
+static int fault_1000_after = 0;
+static int fetches_1000 = 0;
+static bool fault_window_active = false;
+static int false_btb_redirects = 0;
+
+static uint32_t rd32(uint32_t a, bool is_inst, bool &flt) {
+  if (is_inst && a == 0x1000u && fault_1000_after > 0) {
+    fetches_1000++;
+    if (fetches_1000 >= fault_1000_after) {
+      flt = true;
+      fault_window_active = true;
+      return 0;
+    }
+  }
+  uint32_t v = 0;
+  if (a < 0x10000u) memcpy(&v, rom + a, 4);
+  else if (a >= 0x20010000u && a < 0x20020000u) memcpy(&v, ram + (a - 0x20010000u), 4);
+  else flt = true;
+  return v;
+}
+static void wr32(uint32_t a, uint32_t d, uint8_t m, bool &flt) {
+  if (a == 0x20013000u) {
+    fault_1000_after = static_cast<int>(d);
+    fetches_1000 = 0;
+    fault_window_active = false;
+    return;
+  }
+  if (a >= 0x0FF0u && a < 0x1010u) {
+    for (int b = 0; b < 4; b++) if (m & (1u << b)) rom[a + b] = (d >> (8 * b)) & 0xFF;
+  } else if (a >= 0x20010000u && a < 0x20020000u) {
+    uint32_t off = a - 0x20010000u;
+    for (int b = 0; b < 4; b++) if (m & (1u << b)) ram[off + b] = (d >> (8 * b)) & 0xFF;
+  } else flt = true;
+}
+int main(int argc, char **argv) {
+  FILE *f = fopen(argv[1], "rb"); if (!f) return 1;
+  size_t n = fread(rom, 1, sizeof(rom), f); (void)n; fclose(f);
+  VDitDahE2 dut;
+  dut.reset_reset = 1; dut.msip_lines = 0; dut.mtip_lines = 0; dut.meip_lines = 0; dut.timeValue = 0;
+  dut.instruction_request_ready = 1; dut.instruction_response_valid = 0;
+  dut.data_request_ready = 1; dut.data_response_valid = 0;
+  for (int i = 0; i < 4; i++) { dut.clock_clock = 0; dut.eval(); dut.clock_clock = 1; dut.eval(); }
+  dut.reset_reset = 0;
+  bool ip = false, iflt = false, dp = false, dflt = false, prev_redirect = false;
+  uint32_t ir = 0, dr = 0;
+  int btb_hits_2a = 0, btb_hits_2b_2c = 0, fault_traps = 0;
+  bool done = false;
+  for (int c = 0; c < 100000; c++) {
+    dut.clock_clock = 0;
+    dut.instruction_request_ready = 1; dut.data_request_ready = 1;
+    dut.instruction_response_valid = ip ? 1 : 0; dut.instruction_response_bits_data = ir; dut.instruction_response_bits_fault = iflt ? 1 : 0;
+    dut.data_response_valid = dp ? 1 : 0; dut.data_response_bits_data = dr; dut.data_response_bits_fault = dflt ? 1 : 0;
+    dut.eval();
+    if (dut.retire_valid && dut.retire_pc == 0x0FFEu) {
+      if (dut.retire_trap) {
+        if (dut.retire_cause != 1u || dut.retire_tval != 0x1000u ||
+            dut.retire_csrMepc_after != 0x0FFEu || dut.retire_csrMtval_after != 0x1000u) {
+          fprintf(stderr, "btb fault trap mismatch cause=%u tval=%08x mepc=%08x mtval=%08x\n",
+                  dut.retire_cause, dut.retire_tval, dut.retire_csrMepc_after, dut.retire_csrMtval_after);
+          return 5;
+        }
+        fault_traps++;
+      } else if (!prev_redirect) {
+        if (dut.retire_nextPc == 0x0FF2u) btb_hits_2a++;
+        if (dut.retire_nextPc == 0x0FF6u) btb_hits_2b_2c++;
+      }
+    }
+    bool cur_redirect = (dut.status_redirect != 0);
+    bool nip = false, nif = false, ndp = false, ndf = false; uint32_t nir = 0, ndr = 0;
+    if (dut.instruction_request_valid && dut.instruction_request_ready) {
+      uint32_t a = dut.instruction_request_bits_address & ~3u;
+      if (fault_window_active) {
+        if (a == 0x0FF4u) false_btb_redirects++;
+        if (a == 0x1200u) fault_window_active = false;
+      }
+      nip = true; nir = rd32(a, true, nif);
+    }
+    if (dut.data_request_valid && dut.data_request_ready) {
+      ndp = true; uint32_t a = dut.data_request_bits_address & ~3u;
+      if (dut.data_request_bits_write) wr32(a, dut.data_request_bits_data, dut.data_request_bits_mask, ndf);
+      else ndr = rd32(a, false, ndf);
+    }
+    dut.clock_clock = 1; dut.eval();
+    ip = nip; iflt = nif; ir = nir; dp = ndp; dflt = ndf; dr = ndr;
+    prev_redirect = cur_redirect;
+    uint32_t flag = 0; memcpy(&flag, ram + 0x1ff4, 4);
+    if (flag == 0xCAFEBABEu) { done = true; break; }
+  }
+  if (!done) return 2;
+  const uint32_t exp[9] = {
+    5u, 0u,
+    5u, 0u,
+    1u, 0x0FFEu, 0x1000u, 3u, 2u
+  };
+  for (int i = 0; i < 9; i++) {
+    uint32_t v; memcpy(&v, ram + 0x2000 + i * 4, 4);
+    if (v != exp[i]) { fprintf(stderr, "sig[%d]=%08x exp=%08x\n", i, v, exp[i]); return 3; }
+  }
+  if (btb_hits_2a < 3 || btb_hits_2b_2c < 4 || fault_traps != 1 || false_btb_redirects != 0) {
+    fprintf(stderr, "btb counts hits2a=%d hits2bc=%d traps=%d false_redir=%d\n",
+            btb_hits_2a, btb_hits_2b_2c, fault_traps, false_btb_redirects);
+    return 4;
+  }
+  printf("PASS rvc_cross_page_btb hits2a=%d hits2bc=%d traps=%d false_redir=%d\n",
+         btb_hits_2a, btb_hits_2b_2c, fault_traps, false_btb_redirects);
+  return 0;
+}
+"""
+
+RVC_CROSS_PAGE_SHORT_TRAP_ASM = r"""
+.section .text.init
+.option norelax
+.globl _start
+_start:
+  li sp, 0x20017f00
+  sw zero, 0(sp)
+  li s0, 0x20012000
+  la t0, trap_handler
+  csrw mtvec, t0
+
+  # Save the initial 0x0FFC word (c.nop + c.j cj_target_0fe0).
+  li t0, 0x00000FFC
+  lw s6, 0(t0)
+
+  # U-mode PMP-denied at 0x1000: Entry 0 NAPOT 0x0000..0x0FFF R|X, Entry 1 NA4 0x1000 none, Entry 2 RAM R|W.
+  li t0, ((0x00000000 >> 2) | 0x01FF)
+  csrw pmpaddr0, t0
+  li t0, (0x00001000 >> 2)
+  csrw pmpaddr1, t0
+  li t0, ((0x20010000 >> 2) | 0x0FFF)
+  csrw pmpaddr2, t0
+  li t0, (0x1B << 16) | (0x10 << 8) | 0x1D
+  csrw pmpcfg0, t0
+  fence.i
+
+  # 3A: U-mode c.j at 0x0FFE with 0x1000 PMP-denied.
+  li s4, 0xA1
+  li s5, 1
+  la s2, after_3a
+  li t0, 0x00000FF8
+  csrw mepc, t0
+  li t0, 0x1800
+  csrc mstatus, t0
+  mret
+after_3a:
+  sw a0, 0(s0)
+  addi s0, s0, 4
+
+  # 3B: U-mode c.ebreak at 0x0FFE with 0x1000 PMP-denied.
+  li t0, 0x00000FFC
+  li t1, 0x90020001
+  sw t1, 0(t0)
+  fence.i
+  la s2, after_3b
+  li t0, 0x00000FF8
+  csrw mepc, t0
+  li t0, 0x1800
+  csrc mstatus, t0
+  mret
+after_3b:
+
+  # Allow 0x0000..0x1FFF in PMP and enable external bus fault at 0x1000.
+  li t0, ((0x00000000 >> 2) | 0x03FF)
+  csrw pmpaddr0, t0
+  li t0, (0x1B << 16) | (0x00 << 8) | 0x1D
+  csrw pmpcfg0, t0
+  li t0, 0x00000FFC
+  sw s6, 0(t0)
+  fence.i
+  li t0, 0x20013000
+  li t1, 1
+  sw t1, 0(t0)
+
+  # 3C: U-mode c.j at 0x0FFE with 0x1000 bus-faulting.
+  li s4, 0xA2
+  li s5, 1
+  la s2, after_3c
+  li t0, 0x00000FF8
+  csrw mepc, t0
+  li t0, 0x1800
+  csrc mstatus, t0
+  mret
+after_3c:
+  sw a0, 0(s0)
+  addi s0, s0, 4
+
+  # 3D: U-mode c.ebreak at 0x0FFE with 0x1000 bus-faulting.
+  li t0, 0x00000FFC
+  li t1, 0x90020001
+  sw t1, 0(t0)
+  fence.i
+  la s2, after_3d
+  li t0, 0x00000FF8
+  csrw mepc, t0
+  li t0, 0x1800
+  csrc mstatus, t0
+  mret
+after_3d:
+
+  # 3E: M-mode c.j at 0x0FFE with 0x1000 bus-faulting.
+  li t0, 0x00000FFC
+  sw s6, 0(t0)
+  fence.i
+  li s4, 0xA3
+  li s5, 0
+  la s2, after_3e
+  li t0, 0x00000FF8
+  jr t0
+after_3e:
+  sw a0, 0(s0)
+  addi s0, s0, 4
+
+  # 3F: M-mode c.ebreak at 0x0FFE with 0x1000 bus-faulting.
+  li t0, 0x00000FFC
+  li t1, 0x90020001
+  sw t1, 0(t0)
+  fence.i
+  la s2, after_3f
+  li t0, 0x00000FF8
+  jr t0
+after_3f:
+
+  # M-mode locked NA4 X=0 at 0x1000 (Entry 0 = 0x90) and disable bus fault to check zero bus leaks.
+  li t0, 0x00000FFC
+  sw s6, 0(t0)
+  li t0, (0x00001000 >> 2)
+  csrw pmpaddr0, t0
+  li t0, ((0x00000000 >> 2) | 0x03FF)
+  csrw pmpaddr1, t0
+  li t0, ((0x20010000 >> 2) | 0x0FFF)
+  csrw pmpaddr2, t0
+  li t0, (0x1B << 16) | (0x1D << 8) | 0x90
+  csrw pmpcfg0, t0
+  fence.i
+  li t0, 0x20013000
+  sw zero, 0(t0)
+
+  # 3G: M-mode c.j at 0x0FFE with 0x1000 locked PMP-denied.
+  li s4, 0xA4
+  li s5, 0
+  la s2, after_3g
+  li t0, 0x00000FF8
+  jr t0
+after_3g:
+  sw a0, 0(s0)
+  addi s0, s0, 4
+
+  # 3H: M-mode c.ebreak at 0x0FFE with 0x1000 locked PMP-denied.
+  li t0, 0x00000FFC
+  li t1, 0x90020001
+  sw t1, 0(t0)
+  fence.i
+  la s2, after_3h
+  li t0, 0x00000FF8
+  jr t0
+after_3h:
+
+  li t0, 0x20011ff0
+  sw s0, 0(t0)
+  li t1, 0xCAFEBABE
+  sw t1, 4(t0)
+1: j 1b
+
+.org 0x0FE0
+.option push
+.option norvc
+cj_target_0fe0:
+  mv a0, s4
+  beq s5, zero, cj_m_ret
+  ecall
+cj_m_ret:
+  jr s2
+.option pop
+
+.org 0x0FF8
+.option push
+.option norvc
+entry_0ff8:
+  lw t0, 0(sp)
+.option rvc
+  c.nop
+slot_0ffe:
+  c.j cj_target_0fe0
+.org 0x1000
+.option pop
+
+.org 0x1200
+.align 2
+trap_handler:
+  csrr t4, mcause
+  csrr t5, mepc
+  csrr t6, mtval
+  csrr t3, mstatus
+  li t2, 0x1800
+  and t3, t3, t2
+  sw t4, 0(s0)
+  sw t5, 4(s0)
+  sw t6, 8(s0)
+  sw t3, 12(s0)
+  addi s0, s0, 16
+  csrw mepc, s2
+  csrs mstatus, t2
+  mret
+"""
+
+RVC_CROSS_PAGE_SHORT_TRAP_CPP = r"""
+#include "VDitDahE2.h"
+#include "verilated.h"
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+
+static uint8_t rom[0x10000], ram[0x10000];
+static bool bus_fault_1000 = false;
+static int bus_faults_1000 = 0;
+static int pmp_denied_leaks_1000 = 0;
+
+static uint32_t rd32(uint32_t a, bool is_inst, bool &flt) {
+  if (is_inst && a == 0x1000u) {
+    if (bus_fault_1000) {
+      bus_faults_1000++;
+      flt = true;
+      return 0;
+    }
+    pmp_denied_leaks_1000++;
+  }
+  uint32_t v = 0;
+  if (a < 0x10000u) memcpy(&v, rom + a, 4);
+  else if (a >= 0x20010000u && a < 0x20020000u) memcpy(&v, ram + (a - 0x20010000u), 4);
+  else flt = true;
+  return v;
+}
+static void wr32(uint32_t a, uint32_t d, uint8_t m, bool &flt) {
+  if (a == 0x20013000u) {
+    bus_fault_1000 = (d != 0);
+    return;
+  }
+  if (a == 0x0FFCu) {
+    for (int b = 0; b < 4; b++) if (m & (1u << b)) rom[a + b] = (d >> (8 * b)) & 0xFF;
+  } else if (a >= 0x20010000u && a < 0x20020000u) {
+    uint32_t off = a - 0x20010000u;
+    for (int b = 0; b < 4; b++) if (m & (1u << b)) ram[off + b] = (d >> (8 * b)) & 0xFF;
+  } else flt = true;
+}
+int main(int argc, char **argv) {
+  FILE *f = fopen(argv[1], "rb"); if (!f) return 1;
+  size_t n = fread(rom, 1, sizeof(rom), f); (void)n; fclose(f);
+  VDitDahE2 dut;
+  dut.reset_reset = 1; dut.msip_lines = 0; dut.mtip_lines = 0; dut.meip_lines = 0; dut.timeValue = 0;
+  dut.instruction_request_ready = 1; dut.instruction_response_valid = 0;
+  dut.data_request_ready = 1; dut.data_response_valid = 0;
+  for (int i = 0; i < 4; i++) { dut.clock_clock = 0; dut.eval(); dut.clock_clock = 1; dut.eval(); }
+  dut.reset_reset = 0;
+  bool ip = false, iflt = false, dp = false, dflt = false;
+  uint32_t ir = 0, dr = 0;
+  int access_faults = 0, ebreak_traps = 0;
+  bool done = false;
+  for (int c = 0; c < 100000; c++) {
+    dut.clock_clock = 0;
+    dut.instruction_request_ready = 1; dut.data_request_ready = 1;
+    dut.instruction_response_valid = ip ? 1 : 0; dut.instruction_response_bits_data = ir; dut.instruction_response_bits_fault = iflt ? 1 : 0;
+    dut.data_response_valid = dp ? 1 : 0; dut.data_response_bits_data = dr; dut.data_response_bits_fault = dflt ? 1 : 0;
+    dut.eval();
+    if (dut.retire_valid && dut.retire_trap) {
+      if (dut.retire_cause == 1u) access_faults++;
+      if (dut.retire_cause == 3u) {
+        if (dut.retire_pc != 0x0FFEu || dut.retire_tval != 0x0FFEu ||
+            dut.retire_csrMepc_after != 0x0FFEu || dut.retire_csrMtval_after != 0x0FFEu) {
+          fprintf(stderr, "ebreak trap mismatch pc=%08x tval=%08x mepc=%08x mtval=%08x\n",
+                  dut.retire_pc, dut.retire_tval, dut.retire_csrMepc_after, dut.retire_csrMtval_after);
+          return 5;
+        }
+        ebreak_traps++;
+      }
+    }
+    bool nip = false, nif = false, ndp = false, ndf = false; uint32_t nir = 0, ndr = 0;
+    if (dut.instruction_request_valid && dut.instruction_request_ready) {
+      nip = true; nir = rd32(dut.instruction_request_bits_address & ~3u, true, nif);
+    }
+    if (dut.data_request_valid && dut.data_request_ready) {
+      ndp = true; uint32_t a = dut.data_request_bits_address & ~3u;
+      if (dut.data_request_bits_write) wr32(a, dut.data_request_bits_data, dut.data_request_bits_mask, ndf);
+      else ndr = rd32(a, false, ndf);
+    }
+    dut.clock_clock = 1; dut.eval();
+    ip = nip; iflt = nif; ir = nir; dp = ndp; dflt = ndf; dr = ndr;
+    uint32_t flag = 0; memcpy(&flag, ram + 0x1ff4, 4);
+    if (flag == 0xCAFEBABEu) { done = true; break; }
+  }
+  if (!done) return 2;
+  const uint32_t exp[28] = {
+    8u, 0x0FE8u, 0u, 0x0000u, 0xA1u,
+    3u, 0x0FFEu, 0x0FFEu, 0x0000u,
+    8u, 0x0FE8u, 0u, 0x0000u, 0xA2u,
+    3u, 0x0FFEu, 0x0FFEu, 0x0000u,
+    0xA3u,
+    3u, 0x0FFEu, 0x0FFEu, 0x1800u,
+    0xA4u,
+    3u, 0x0FFEu, 0x0FFEu, 0x1800u
+  };
+  for (int i = 0; i < 28; i++) {
+    uint32_t v; memcpy(&v, ram + 0x2000 + i * 4, 4);
+    if (v != exp[i]) { fprintf(stderr, "sig[%d]=%08x exp=%08x\n", i, v, exp[i]); return 3; }
+  }
+  if (pmp_denied_leaks_1000 != 0 || bus_faults_1000 < 4 || access_faults != 0 || ebreak_traps != 4) {
+    fprintf(stderr, "counts leaks=%d bus_faults=%d acc_faults=%d ebreaks=%d\n",
+            pmp_denied_leaks_1000, bus_faults_1000, access_faults, ebreak_traps);
+    return 4;
+  }
+  printf("PASS rvc_cross_page_short_trap leaks=%d bus_faults=%d ebreaks=%d\n",
+         pmp_denied_leaks_1000, bus_faults_1000, ebreak_traps);
+  return 0;
+}
+"""
+
+
+ALL_CASES = (
+    "icache_pmp",
+    "rvc_cross_page_icache",
+    "tailchain_pmp",
+    "rvc_cross_page_btb",
+    "rvc_cross_page_short_trap",
+    "tcm_atomic",
+    "fpu_trace",
+)
+
+
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Verify TCM, FPU, I-Cache, and tail-chaining PMP contracts")
+    parser = argparse.ArgumentParser(description="Verify TCM, FPU, I-Cache, RVC cross-page, and tail-chaining PMP contracts")
     parser.add_argument("--work", type=Path, default=None)
+    parser.add_argument("--case", action="append", choices=ALL_CASES, default=None)
     args = parser.parse_args()
+    selected = set(args.case) if args.case else set(ALL_CASES)
     with tempfile.TemporaryDirectory(prefix="ditdah_e2_features_") as tmp:
         work = args.work if args.work is not None else Path(tmp)
         work.mkdir(parents=True, exist_ok=True)
-        rtl_icache_pmp = build_rtl(work, "icache_pmp", '{"enableM":true,"enableC":true,"protectedMode":true,"iCacheBytes":4096}')
-        rtl_prot = build_rtl(work, "prot", '{"enableM":true,"enableC":true,"protectedMode":true}')
-        rtl_tcm_a = build_rtl(work, "tcm_a", '{"enableM":true,"enableC":true,"enableTcm":true,"enableA":true}')
-        rtl_fpu = build_rtl(work, "fpu", '{"enableM":true,"enableC":true,"enableFpu":true}')
-
-        print(build_and_run_verilator(work, "icache_pmp", rtl_icache_pmp, ICACHE_PMP_ASM, ICACHE_PMP_CPP, "rv32imac_zicsr_zifencei", "ilp32").strip())
-        print(build_and_run_verilator(work, "tailchain_pmp", rtl_prot, TAILCHAIN_PMP_ASM, TAILCHAIN_PMP_CPP, "rv32imac_zicsr_zifencei", "ilp32").strip())
-        print(build_and_run_verilator(work, "tcm_atomic", rtl_tcm_a, TCM_ATOMIC_ASM, TCM_ATOMIC_CPP, "rv32imac_zicsr_zifencei", "ilp32").strip())
-        print(build_and_run_verilator(work, "fpu_trace", rtl_fpu, FPU_TRACE_ASM, FPU_TRACE_CPP, "rv32imfc_zicsr", "ilp32f").strip())
+        if selected & {"icache_pmp", "rvc_cross_page_icache"}:
+            rtl_icache_pmp = build_rtl(work, "icache_pmp", '{"enableM":true,"enableC":true,"protectedMode":true,"iCacheBytes":4096}')
+            if "icache_pmp" in selected:
+                print(build_and_run_verilator(work, "icache_pmp", rtl_icache_pmp, ICACHE_PMP_ASM, ICACHE_PMP_CPP, "rv32imac_zicsr_zifencei", "ilp32").strip())
+            if "rvc_cross_page_icache" in selected:
+                print(build_and_run_verilator(work, "rvc_cross_page_icache", rtl_icache_pmp, RVC_CROSS_PAGE_ICACHE_ASM, RVC_CROSS_PAGE_ICACHE_CPP, "rv32imac_zicsr_zifencei", "ilp32").strip())
+        if selected & {"tailchain_pmp", "rvc_cross_page_btb", "rvc_cross_page_short_trap"}:
+            rtl_prot = build_rtl(work, "prot", '{"enableM":true,"enableC":true,"protectedMode":true}')
+            if "tailchain_pmp" in selected:
+                print(build_and_run_verilator(work, "tailchain_pmp", rtl_prot, TAILCHAIN_PMP_ASM, TAILCHAIN_PMP_CPP, "rv32imac_zicsr_zifencei", "ilp32").strip())
+            if "rvc_cross_page_btb" in selected:
+                print(build_and_run_verilator(work, "rvc_cross_page_btb", rtl_prot, RVC_CROSS_PAGE_BTB_ASM, RVC_CROSS_PAGE_BTB_CPP, "rv32imac_zicsr_zifencei", "ilp32").strip())
+            if "rvc_cross_page_short_trap" in selected:
+                print(build_and_run_verilator(work, "rvc_cross_page_short_trap", rtl_prot, RVC_CROSS_PAGE_SHORT_TRAP_ASM, RVC_CROSS_PAGE_SHORT_TRAP_CPP, "rv32imac_zicsr_zifencei", "ilp32").strip())
+        if "tcm_atomic" in selected:
+            rtl_tcm_a = build_rtl(work, "tcm_a", '{"enableM":true,"enableC":true,"enableTcm":true,"enableA":true}')
+            print(build_and_run_verilator(work, "tcm_atomic", rtl_tcm_a, TCM_ATOMIC_ASM, TCM_ATOMIC_CPP, "rv32imac_zicsr_zifencei", "ilp32").strip())
+        if "fpu_trace" in selected:
+            rtl_fpu = build_rtl(work, "fpu", '{"enableM":true,"enableC":true,"enableFpu":true}')
+            print(build_and_run_verilator(work, "fpu_trace", rtl_fpu, FPU_TRACE_ASM, FPU_TRACE_CPP, "rv32imfc_zicsr", "ilp32f").strip())
     return 0
 
 

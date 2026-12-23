@@ -110,6 +110,14 @@ object Pmp extends Generator[Parameters, UnitLayers, PmpIO, UnitProbe]:
         val end = begin + count
         val valid = (query.size =/= 3.U(2)) & ((query.kind =/= 3.U(2)) | (if p.enableA then true.B else false.B)) & (end <= 0x100000000L.U(33))
         DitDahE2Formal.assertActive(!(allOff & valid) | (query.allowed === query.machine), s"pmp_all_off_default_$qname")
+      if p.protectedMode && p.iCacheBytes > 0 then
+        val instrCount5 = (io.instruction.size === 0.U(2)).?(1.U(5), (io.instruction.size === 1.U(2)).?(2.U(5), 4.U(5)))
+        val instrEndInLine = (0.B(1) ## io.instruction.address.asBits.bits(3, 0)).asUInt + instrCount5
+        val instrInLine = (io.instruction.kind === 2.U(2)) & (io.instruction.size =/= 3.U(2)) & (instrEndInLine <= 16.U(5))
+        DitDahE2Formal.assertActive(
+          !(io.instructionLineAllowed.get & instrInLine) | io.instruction.allowed,
+          "pmp_line_allowed_implies_in_line_instr_allowed"
+        )
     }
     DitDahE2Formal.cover(p.enableFormalLayers) {
       DitDahE2Formal.coverActive(io.instruction.allowed, "pmp_instr_allowed")
@@ -117,4 +125,9 @@ object Pmp extends Generator[Parameters, UnitLayers, PmpIO, UnitProbe]:
       DitDahE2Formal.coverActive(io.data.allowed, "pmp_data_allowed")
       DitDahE2Formal.coverActive(!io.data.allowed, "pmp_data_denied")
       DitDahE2Formal.coverActive(configs(0).asBits.bit(7), "pmp_entry0_locked")
+      if p.protectedMode && p.iCacheBytes > 0 then
+        DitDahE2Formal.coverActive(
+          io.instruction.allowed & !io.instructionLineAllowed.get,
+          "pmp_line_partially_allowed"
+        )
     }

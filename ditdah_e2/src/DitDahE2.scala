@@ -1195,6 +1195,84 @@ object DitDahE2 extends Generator[Parameters, CoreLayers, CoreIO, CoreProbe]:
             !csr.io.fpStateDirty.get | (fRetireValid & !fRetireTrap),
             "core_fs_dirty_only_on_non_trap_retire"
           )
+        // Fetch fault composition from Fetch.faultAddress through X/M into CSR mepc/mtval.
+        val mFaultSecondHalf = RegInit(false.B)
+        when(advance) { mFaultSecondHalf := xFaultSecondHalf }
+        val fFetchFaultRetire = fRetireValid & fRetireTrap & (finalCause === 1.U(32))
+        val fExpectedFetchTval = mFaultSecondHalf.?(
+          (m.instruction.pc + 2.U(32)).asBits.bits(31, 0).asUInt,
+          m.instruction.pc
+        )
+        val prevFetchFault = RegInit(false.B)
+        val prevFetchFaultPc = RegInit(0.U(32))
+        val prevFetchFaultTval = RegInit(0.U(32))
+        prevFetchFault := fFetchFaultRetire
+        when(fFetchFaultRetire) {
+          prevFetchFaultPc := m.instruction.pc
+          prevFetchFaultTval := fExpectedFetchTval
+        }
+        val fSameCycleCsrOk = if p.enableTrace then
+          (csr.io.epcTrace.get.after === m.instruction.pc) &
+            (csr.io.valueTrace.get.after === fExpectedFetchTval) &
+            (io.retire.get.tval === fExpectedFetchTval)
+        else
+          (csr.io.trapPc === m.instruction.pc) & (csr.io.tval === fExpectedFetchTval)
+        val fNextCycleCsrOk = if p.enableTrace then
+          (csr.io.returnPc === prevFetchFaultPc) &
+            (csr.io.epcTrace.get.before === prevFetchFaultPc) &
+            (csr.io.valueTrace.get.before === prevFetchFaultTval)
+        else
+          csr.io.returnPc === prevFetchFaultPc
+        DitDahE2Formal.assertActive(
+          (!fFetchFaultRetire |
+            (m.instruction.fault &
+              (m.instruction.faultAddress === fExpectedFetchTval) &
+              (finalTval === fExpectedFetchTval) &
+              fSameCycleCsrOk)) &
+            (!prevFetchFault | fNextCycleCsrOk),
+          "core_fetch_fault_epc_tval_compose"
+        )
+        DitDahE2Formal.assertActive(
+          !fetch.io.output.bits.fault | !fetch.io.predict,
+          "core_btb_no_predict_on_fault"
+        )
+        if p.protectedMode && p.iCacheBytes > 0 then
+          val icacheActive = RegInit(false.B)
+          val icacheReqAddr = RegInit(0.U(32))
+          val icacheReqMachine = RegInit(true.B)
+          val icacheReqLineAllowed = RegInit(true.B)
+          val icacheBeatCount = RegInit(0.U(3))
+          val icacheAccept = instExtBus.request.valid & instExtBus.request.ready
+          val icacheComplete = instExtBus.response.valid & instExtBus.response.ready
+          val extInstReqFire = io.instruction.request.valid & io.instruction.request.ready
+          when(icacheComplete) {
+            icacheActive := false.B
+            icacheBeatCount := 0.U(3)
+          }
+          when(icacheAccept) {
+            icacheActive := true.B
+            icacheReqAddr := instExtBus.request.bits.address
+            icacheReqMachine := instExtBus.request.bits.machine
+            icacheReqLineAllowed := icacheLineAllowed.get
+            icacheBeatCount := 0.U(3)
+          }
+          when(!icacheAccept & extInstReqFire) {
+            icacheBeatCount := (icacheBeatCount + 1.U(3)).asBits.bits(2, 0).asUInt
+          }
+          val instReqWordAddr = (icacheReqAddr.asBits.bits(31, 2) ## 0.B(2)).asUInt
+          val sameCacheLine = io.instruction.request.bits.address.asBits.bits(31, 4) === icacheReqAddr.asBits.bits(31, 4)
+          val partialLineSafe = icacheReqLineAllowed |
+            ((io.instruction.request.bits.address === instReqWordAddr) & (icacheBeatCount === 0.U(3)))
+          DitDahE2Formal.assertActive(
+            (!instBus.request.valid |
+              (csr.io.instructionProtection.allowed & (icacheLineAllowed.get === csr.io.instructionLineAllowed.get))) &
+              (!io.instruction.request.valid |
+                (icacheActive &
+                  (io.instruction.request.bits.machine === icacheReqMachine) &
+                  sameCacheLine &
+                  partialLineSafe)),
+            "core_icache_pmp_boundary_no_cross_fill"
+          )
       }
       DitDahE2Formal.cover(p.enableFormalLayers) {
         DitDahE2Formal.coverActive(fRetireValid, "core_retire_valid")
@@ -1206,5 +1284,20 @@ object DitDahE2 extends Generator[Parameters, CoreLayers, CoreIO, CoreProbe]:
         DitDahE2Formal.coverActive(io.instruction.request.valid & io.instruction.request.ready, "core_inst_req_fire")
         DitDahE2Formal.coverActive(io.data.request.valid & io.data.request.ready, "core_data_req_fire")
         if p.enableFpu then DitDahE2Formal.coverActive(csr.io.fpFlagsCommit.get, "core_fp_flags_commit")
+        if p.enableC then
+          val covFetchFaultRetire = fRetireValid & fRetireTrap & (finalCause === 1.U(32))
+          val covSecondHalf = covFetchFaultRetire &
+            (finalTval === (m.instruction.pc + 2.U(32)).asBits.bits(31, 0).asUInt)
+          DitDahE2Formal.coverActive(covSecondHalf, "core_fetch_fault_second_half_retire")
+          DitDahE2Formal.coverActive(
+            covSecondHalf & (m.instruction.pc === 0xfffffffeL.U(32)) & (finalTval === 0.U(32)),
+            "core_fetch_fault_wraparound_retire"
+          )
+        if p.branchPrediction then
+          DitDahE2Formal.coverActive(fetch.io.output.valid & fetch.io.predict, "core_btb_predict_hit")
+          DitDahE2Formal.coverActive(
+            fetch.io.output.valid & fetch.io.output.bits.fault & !fetch.io.predict,
+            "core_btb_suppress_on_fault"
+          )
       }
     })
