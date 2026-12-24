@@ -97,6 +97,10 @@ def vectors():
         add(f"{label}_wrap", retire=1)
         add(f"{label}_priority_lower", retire=1, writeData=0xFFFFFFFF, **{field: 1})
         add(f"{label}_priority_upper", retire=1, high=1, writeData=7, **{field: 1})
+        add(f"{label}_high_write_clear_lo", retire=1, writeData=0, **{field: 1})
+        add(f"{label}_high_write_inc_lo", retire=1, high=1, writeData=0x55AA, **{field: 1})
+        add(f"{label}_low_write_no_carry_setup", retire=1, writeData=0xFFFFFFFF, **{field: 1})
+        add(f"{label}_low_write_no_carry", retire=1, writeData=0x11, **{field: 1})
         add(f"{label}_write_inhibited", retire=1, inhibit=5, writeData=19, **{field: 1})
     add("both_writes", retire=1, writeCycle=1, writeInstret=1, writeData=0xA5A55A5A)
     add("reset_inhibited", reset=1, retire=1, inhibit=5)
@@ -114,10 +118,18 @@ def expected_counts(rows):
     expected = []
 
     def update(value, write, high, data, increment):
-        if write:
-            upper, lower = divmod(value, 1 << 32)
-            return data * (1 << 32) + lower if high else upper * (1 << 32) + data
-        return (value + increment) % (1 << 64)
+        upper, lower = divmod(value, 1 << 32)
+        if write and not high:
+            return (upper << 32) | data
+        if increment:
+            lower += 1
+            if lower == 1 << 32:
+                lower = 0
+                if not (write and high):
+                    upper = (upper + 1) & 0xFFFFFFFF
+        if write and high:
+            upper = data
+        return (upper << 32) | lower
 
     for row in rows:
         if row["reset"]:
@@ -151,8 +163,9 @@ def main():
     parser.add_argument("--output", type=Path, default=Path("result/counter-unit"))
     args = parser.parse_args()
     root = ROOT
-    names = ["ditdah_e2/src/Counters.scala", "ditdah_e2/src/Parameters.scala",
-             "ditdah_e2/src/Interfaces.scala", "ditdah_e2/src/protocols/StandardProtocols.scala",
+    names = ["ditdah_e2/src/Counters.scala", "ditdah_e2/src/DitDahE2Formal.scala",
+             "ditdah_e2/src/Parameters.scala", "ditdah_e2/src/Interfaces.scala",
+             "ditdah_e2/src/protocols/StandardProtocols.scala",
              "test/units/counter_unit.py", "flake.nix", "flake.lock"]
     names += [str(path.relative_to(root)) for path in sorted((root / "nix").glob("*.nix"))]
     contents = {name: (root / name).read_bytes() for name in names}

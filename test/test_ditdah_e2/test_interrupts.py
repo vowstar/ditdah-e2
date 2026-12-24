@@ -48,7 +48,7 @@ class InterruptTests(unittest.TestCase):
                 metrics = check(case, text)
                 self.assertEqual(metrics["interrupts"], len(case.expected_interrupts))
                 controls += feature_negative_controls(case, text)
-        self.assertEqual(controls, 8)
+        self.assertEqual(controls, 9)
 
     def test_wfi_requires_local_wake(self):
         case = next(case for case in cases() if case.name == "wfi_local_wake")

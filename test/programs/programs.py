@@ -299,6 +299,16 @@ def counter_cases():
             store(3, 0, 256), store(4, 0, 260), store(5, 0, 264)]
     result.append(Case("counter_instret_wrap", finish(code), expected_causes=(),
                        signature={256: 0xFFFFFFFE, 260: MASK, 264: 0}))
+    code = [csr(0, 0x320, 1, 5), csr(0, 0xB02, 0, 1), csr(0, 0xB82, 0, 1),
+            csr(2, 0xB02), csr(3, 0xB82), immediate(1, 0, -1), immediate(4, 0, 0x5A),
+            csr(0, 0xB02, 1, 1), csr(0, 0xB82, 4, 1), csr(5, 0xB02), csr(6, 0xB82),
+            csr(0, 0xB02, 1, 1), csr(0, 0xB02, 4, 1), csr(7, 0xB02), csr(8, 0xB82),
+            csr(0, 0x320, 4, 5), csr(0, 0xB00, 0, 1), csr(0, 0xB80, 4, 1),
+            csr(9, 0xB00), csr(10, 0xB80),
+            store(2, 0, 256), store(3, 0, 260), store(5, 0, 264), store(6, 0, 268),
+            store(7, 0, 272), store(8, 0, 276), store(9, 0, 280), store(10, 0, 284)]
+    result.append(Case("counter_high_write_inc_low", finish(code), expected_causes=(),
+                       signature={256: 1, 260: 0, 264: 0, 268: 0x5A, 272: 0x5A, 276: 0x5A, 284: 0x5A}))
     code = [csr(0, 0x320, 5, 5), immediate(1, 0, -1), csr(0, 0xB80, 1, 1), csr(0, 0xB00, 1, 1),
             csr(0, 0x320, 4, 5), immediate(0, 0, 0), csr(2, 0xC80), csr(3, 0xC00),
             store(2, 0, 256), store(3, 0, 260)]

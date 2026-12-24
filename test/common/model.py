@@ -113,14 +113,21 @@ class Model:
             raise AssertionError("Missing model clock edge")
         if self.cycle >= 0:
             for address, bit in ((0xB00, 0), (0xB02, 2)):
-                value = self.counters[address]
-                if address in self.counter_writes:
-                    high, data = self.counter_writes[address]
-                    upper, lower = divmod(value, 1 << 32)
-                    value = data * (1 << 32) + lower if high else upper * (1 << 32) + data
-                elif not (self.edge_inhibit >> bit) & 1 and (address == 0xB00 or self.retired):
-                    value = (value + 1) & MASK64
-                self.counters[address] = value
+                upper, lower = divmod(self.counters[address], 1 << 32)
+                write = self.counter_writes.get(address)
+                write_lo = write is not None and not write[0]
+                write_hi = write is not None and write[0]
+                if not write_lo and not (self.edge_inhibit >> bit) & 1 and (address == 0xB00 or self.retired):
+                    lower += 1
+                    if lower == 1 << 32:
+                        lower = 0
+                        if not write_hi:
+                            upper = (upper + 1) & MASK
+                if write_lo:
+                    lower = write[1]
+                elif write_hi:
+                    upper = write[1]
+                self.counters[address] = (upper << 32) | lower
         self.cycle, self.time = cycle, (TIME_BASE + cycle) & MASK64
         self.csrs[0x344] = sum(((mask >> lane) & 1) << bit for lane, bit in enumerate((3, 7, 11)))
         self.edge_inhibit = self.csrs[0x320]

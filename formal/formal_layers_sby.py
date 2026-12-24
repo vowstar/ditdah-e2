@@ -610,6 +610,15 @@ def module_specs(bundle: Path, selected: set[str] | None = None, jobs: int = 4) 
         mut_desc="assert serial instruction_response_valid unconditionally",
     )
     reg(
+        "Counters", "DitDahE2Counters",
+        lambda: build_unit({}, "DitDahE2Counters", bundle / "Counters"),
+        prove_depth=4, cover_depth=8, mut_depth=4,
+        mut_file="DitDahE2Counters.sv",
+        mut_pattern=r"(\bwire\s+incInstret\s*=\s*retire\s*&\s*~\(inhibit\[2\]\)\s*&\s*~)writeInstretLo(;)",
+        mut_replacement=r"\g<1>writeInstret\g<2>",
+        mut_desc="suppress minstret low increment on high-half write",
+    )
+    reg(
         "Pmp", "DitDahE2Pmp",
         lambda: build_unit({"protectedMode": True, "iCacheBytes": 4096}, "DitDahE2Pmp", bundle / "Pmp"),
         prove_engine="smtbmc bitwuzla", prove_depth=2, cover_depth=4, mut_depth=4,

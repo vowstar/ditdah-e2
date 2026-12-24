@@ -415,9 +415,10 @@ def feature_negative_controls(case, text):
         selected = lambda line: line.startswith("N ")
         fields = (2, 3, 4)
     elif case.name in ("counter_aliases", "counter_cycle_wrap", "counter_time",
-                       "counter_self_retirement", "counter_inhibit_boundary"):
+                       "counter_self_retirement", "counter_inhibit_boundary",
+                       "counter_high_write_inc_low"):
         addresses = {"counter_time": 0xC01, "counter_self_retirement": 0xC02,
-                     "counter_inhibit_boundary": 0xC02}
+                     "counter_inhibit_boundary": 0xC02, "counter_high_write_inc_low": 0xB02}
         address = addresses.get(case.name, 0xC00)
         selected = lambda line: (line.startswith("R ") and int(line.split()[3]) >> 20 == address
                                  and line.split()[6] == "1")

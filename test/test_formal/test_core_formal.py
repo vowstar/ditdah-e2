@@ -183,7 +183,7 @@ class MutationTests(unittest.TestCase):
         debug = source.replace("xValid <= ~guard &", "xValid <=\n  ~(debugStop | debugResume | guard)\n  &")
         self.assertIn("~(debugStop | debugResume | interrupt | returning | waiting | waking)",
                       mutate_trap_cancellation(debug))
-        for gated_irq in ("interrupt & ~tailHit", "~tailHit & interrupt", "(~tailHit & interrupt)"):
+        for gated_irq in ("interrupt & ~tailHit", "stdInterrupt & ~tailHit", "~tailHit & interrupt", "(~tailHit & interrupt)"):
             tail_src = source.replace("interrupt", gated_irq)
             tail_mut = mutate_trap_cancellation(tail_src)
             self.assertIn(f"~({gated_irq} | returning | waiting | waking)", tail_mut)

@@ -118,6 +118,17 @@ class CsrModelTests(unittest.TestCase):
             event = model.step()
             self.assertEqual((event.trap, event.rd, event.value), (False, 2, 0))
 
+    def test_counter_high_write_preserves_low_increment_and_wrap_precedence(self):
+        words = [csr(0, 0xB02, 0, 1), csr(0, 0xB82, 0, 1), csr(2, 0xB02),
+                 immediate(1, 0, -1), immediate(4, 0, 0x5A),
+                 csr(0, 0xB02, 1, 1), csr(0, 0xB82, 4, 1), csr(5, 0xB02), csr(6, 0xB82),
+                 csr(0, 0xB00, 1, 1), csr(0, 0xB80, 4, 1), csr(7, 0xB00), csr(8, 0xB80)]
+        model = Model({index * 4: word for index, word in enumerate(words)})
+        values = [model.step().value for _ in words]
+        self.assertEqual(values[2], 1)
+        self.assertEqual((values[7], values[8]), (0, 0x5A))
+        self.assertEqual((values[11], values[12]), (0, 0x5A))
+
     def test_trap_state_and_return(self):
         selected = {case.name: case for case in cases()}
         for enabled in (0, 1):
