@@ -628,6 +628,33 @@ def module_specs(bundle: Path, selected: set[str] | None = None, jobs: int = 4) 
         mut_desc="force PMP instruction_allowed to 0 (violating all-OFF machine default)",
     )
     reg(
+        "MemoryProtection", "DitDahE2MemoryProtection",
+        lambda: build_unit({"protectedMode": True, "iCacheBytes": 4096}, "DitDahE2MemoryProtection", bundle / "MemoryProtection"),
+        prove_depth=6, cover_depth=12, mut_depth=6,
+        mut_file="DitDahE2MemoryProtection.sv",
+        mut_pattern=r"(available_layerCapture\s*&\s*input_request_valid\s*&\s*)permitted_layerCapture(;)",
+        mut_replacement=r"\g<1>1'h1\g<2>",
+        mut_desc="bypass PMP permission gate on MemoryProtection output request",
+    )
+    reg(
+        "Fetch", "DitDahE2Fetch",
+        lambda: build_unit({"enableC": True, "branchPrediction": True}, "DitDahE2Fetch", bundle / "Fetch"),
+        prove_depth=6, cover_depth=12, mut_depth=6,
+        mut_file="DitDahE2Fetch.sv",
+        mut_pattern=r"(failed_layerCapture\s*&\s*releaseFirst_layerCapture\s*\?\s*)assemblyPc\s*\+\s*32'h2(\s*:\s*assemblyPc)",
+        mut_replacement=r"\g<1>assemblyPc\g<2>",
+        mut_desc="report pc instead of pc+2 on RVC second-half straddle fault",
+    )
+    reg(
+        "BranchPrediction", "DitDahE2BranchPrediction",
+        lambda: build_unit({"branchPrediction": True}, "DitDahE2BranchPrediction", bundle / "BranchPrediction"),
+        prove_depth=6, cover_depth=10, mut_depth=6,
+        mut_file="DitDahE2BranchPrediction.sv",
+        mut_pattern=r"(\bwire\s+hit\s*=\s*valid\s*&\s*hit_layerCapture\s*&\s*hit_layerCapture_0\s*&\s*)hit_layerCapture_1(;)",
+        mut_replacement=r"\g<1>1'h1\g<2>",
+        mut_desc="allow BTB prediction on faulting fetch",
+    )
+    reg(
         "Trigger", "DitDahE2Trigger",
         lambda: build_unit({"enableDebug": True, "triggerCount": 2}, "DitDahE2Trigger", bundle / "Trigger"),
         mut_file="DitDahE2Trigger.sv",

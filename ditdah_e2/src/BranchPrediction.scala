@@ -61,3 +61,25 @@ object BranchPrediction extends Generator[Parameters, UnitLayers, BranchPredicti
       machine := io.learnMachine
     }
     when(io.clear) { valid := false.B; predicted := false.B; replaced := false.B }
+
+    DitDahE2Formal.safety(p.enableFormalLayers) {
+      DitDahE2Formal.assertActive(!io.fetchFault | !io.predict, "btb_no_predict_on_fault")
+      DitDahE2Formal.assertActive(
+        !io.predict |
+          (valid & (sourcePc === io.fetchPc) & (machine === io.fetchMachine) &
+            !io.fetchFault & (io.target === targetPc)),
+        "btb_predict_requires_valid_match"
+      )
+      DitDahE2Formal.assertActive(!io.correction | io.executePredicted, "btb_correction_requires_predicted")
+      DitDahE2Formal.assertActive(
+        !(io.executePredicted & (targetPc =/= io.executeNextPc)) | io.correction,
+        "btb_mismatch_triggers_correction"
+      )
+    }
+
+    DitDahE2Formal.cover(p.enableFormalLayers) {
+      DitDahE2Formal.coverActive(io.predict & io.fetchMachine, "btb_cover_predict_machine")
+      DitDahE2Formal.coverActive(io.predict & !io.fetchMachine, "btb_cover_predict_user")
+      DitDahE2Formal.coverActive(valid & io.fetchFault & !io.predict, "btb_cover_suppress_on_fault")
+      DitDahE2Formal.coverActive(io.correction & io.executeAccepted, "btb_cover_correction")
+    }

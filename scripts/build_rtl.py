@@ -39,11 +39,13 @@ BIT_INSTRUCTIONS = {
 TOPS = ["DitDahE2", "DitDahE2JtagDtm", "DitDahE2DmiBridge", "DitDahE2DebugModule", "DitDahE2Trigger",
         "DitDahE2DebugSystemBus", "DitDahE2MemoryArbiter", "DitDahE2AxiLite", "DitDahE2Pmp",
         "DitDahE2TcmInterface", "DitDahE2InstructionCache", "DitDahE2Fpu", "DitDahE2FpuUnit",
-        "DitDahE2Counters"]
+        "DitDahE2Counters", "DitDahE2MemoryProtection", "DitDahE2Fetch", "DitDahE2BranchPrediction"]
 GENERATORS = {"DitDahE2DebugModule": "DebugModule", "DitDahE2DebugSystemBus": "DebugSystemBus",
               "DitDahE2MemoryArbiter": "MemoryArbiter", "DitDahE2AxiLite": "AxiLite", "DitDahE2Pmp": "Pmp",
               "DitDahE2TcmInterface": "TcmInterface", "DitDahE2InstructionCache": "InstructionCache",
-              "DitDahE2Fpu": "Fpu", "DitDahE2FpuUnit": "FpuUnit", "DitDahE2Counters": "Counters"}
+              "DitDahE2Fpu": "Fpu", "DitDahE2FpuUnit": "FpuUnit", "DitDahE2Counters": "Counters",
+              "DitDahE2MemoryProtection": "MemoryProtection", "DitDahE2Fetch": "Fetch",
+              "DitDahE2BranchPrediction": "BranchPrediction"}
 
 
 def configuration(value):

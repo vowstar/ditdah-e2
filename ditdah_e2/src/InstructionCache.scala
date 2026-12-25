@@ -263,6 +263,15 @@ object InstructionCache extends Generator[Parameters, UnitLayers, InstructionCac
           ((state === stFillReq) & fillSingle & (fillWord === prevMissWordOff)),
         "icache_pmp_nonuniform_single_word_bypass"
       )
+      DitDahE2Formal.assertActive(
+        !(((state === stFillReq) | (state === stFillResp)) & fillSingle) |
+          (!reqLineAllowed & (fillWord === reqWordOff)),
+        "icache_fill_single_matches_req_word"
+      )
+      DitDahE2Formal.assertActive(
+        !((state === stFillReq) | (state === stFillResp)) | (fillSingle === !reqLineAllowed),
+        "icache_fill_single_eq_not_line_allowed"
+      )
       DitDahE2Formal.assertActive(!fillSingle | (!writeDataEn & !writeTagEn), "icache_single_word_non_allocating")
       val prevSingleResp = RegInit(false.B)
       prevSingleResp := memRespFire & fillSingle

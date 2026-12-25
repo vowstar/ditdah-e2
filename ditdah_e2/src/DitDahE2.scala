@@ -1224,6 +1224,19 @@ object DitDahE2 extends Generator[Parameters, CoreLayers, CoreIO, CoreProbe]:
         else
           csr.io.returnPc === prevFetchFaultPc
         DitDahE2Formal.assertActive(
+          !(xValid & x.fault) |
+            ((x.faultAddress === xFaultSecondHalf.?((x.pc + 2.U(32)).asBits.bits(31, 0).asUInt, x.pc)) &
+              (!xFaultSecondHalf | (x.pc.asBits.bit(1) & (x.length === 4.U(3))))),
+          "core_x_fetch_fault_invariant"
+        )
+        DitDahE2Formal.assertActive(
+          !(mValid & m.trap & (m.cause === 1.U(4))) |
+            (m.instruction.fault &
+              (m.instruction.faultAddress === fExpectedFetchTval) &
+              (m.tval === fExpectedFetchTval)),
+          "core_m_fetch_fault_invariant"
+        )
+        DitDahE2Formal.assertActive(
           (!fFetchFaultRetire |
             (m.instruction.fault &
               (m.instruction.faultAddress === fExpectedFetchTval) &
@@ -1273,6 +1286,14 @@ object DitDahE2 extends Generator[Parameters, CoreLayers, CoreIO, CoreProbe]:
                   partialLineSafe)),
             "core_icache_pmp_boundary_no_cross_fill"
           )
+          DitDahE2Formal.assertActive(
+            !io.instruction.request.valid | sameCacheLine,
+            "core_icache_pmp_same_line"
+          )
+          DitDahE2Formal.assertActive(
+            !io.instruction.request.valid | partialLineSafe,
+            "core_icache_pmp_partial_single_word"
+          )
       }
       DitDahE2Formal.cover(p.enableFormalLayers) {
         DitDahE2Formal.coverActive(fRetireValid, "core_retire_valid")
@@ -1298,6 +1319,35 @@ object DitDahE2 extends Generator[Parameters, CoreLayers, CoreIO, CoreProbe]:
           DitDahE2Formal.coverActive(
             fetch.io.output.valid & fetch.io.output.bits.fault & !fetch.io.predict,
             "core_btb_suppress_on_fault"
+          )
+        if p.protectedMode && p.iCacheBytes > 0 then
+          val covIcacheReqAddr = RegInit(0.U(32))
+          val covIcacheLineAllowed = RegInit(true.B)
+          when(instExtBus.request.valid & instExtBus.request.ready) {
+            covIcacheReqAddr := instExtBus.request.bits.address
+            covIcacheLineAllowed := icacheLineAllowed.get
+          }
+          DitDahE2Formal.coverActive(
+            io.instruction.request.valid & !covIcacheLineAllowed,
+            "core_icache_pmp_partial_single_word_bypass"
+          )
+          DitDahE2Formal.coverActive(
+            io.instruction.request.valid & covIcacheLineAllowed &
+              (covIcacheReqAddr === 0x00000ffcL.U(32)) &
+              (io.instruction.request.bits.address === 0x00000ff0L.U(32)),
+            "core_icache_pmp_page_boundary_0ffc_fill"
+          )
+          DitDahE2Formal.coverActive(
+            fetch.io.memory.request.valid & fetch.io.memory.request.ready &
+              (fetch.io.memory.request.bits.address === 0x00001000L.U(32)) &
+              !csr.io.instructionProtection.allowed & !instBus.request.valid,
+            "core_icache_pmp_page_boundary_1000_denied"
+          )
+          DitDahE2Formal.coverActive(
+            fetch.io.memory.request.valid & fetch.io.memory.request.ready &
+              (fetch.io.memory.request.bits.address === 0x00000000L.U(32)) &
+              !csr.io.instructionProtection.allowed & !instBus.request.valid,
+            "core_icache_pmp_wraparound_00000000_denied"
           )
       }
     })

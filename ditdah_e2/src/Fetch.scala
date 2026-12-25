@@ -137,3 +137,73 @@ object Fetch extends Generator[Parameters, UnitLayers, FetchIO, UnitProbe]:
         assemblyPc := resetPc
         nextWord := resetWord
       }
+
+    DitDahE2Formal.safety(p.enableFormalLayers) {
+      val memReqPayload = io.memory.request.bits.address.asBits ##
+        io.memory.request.bits.machine.asBits ##
+        io.memory.request.bits.write.asBits ##
+        io.memory.request.bits.data.asBits ##
+        io.memory.request.bits.mask.asBits ##
+        io.memory.request.bits.size.asBits ##
+        io.memory.request.bits.operation.asBits
+      DitDahE2Formal.assertDecoupledStable(
+        io.memory.request.valid, io.memory.request.ready, memReqPayload, 76, "fetch_mem_req_stable"
+      )
+      DitDahE2Formal.assertActive(
+        (nextWord.asBits.bits(1, 0) === 0.B(2)) & (!held | (heldAddress.asBits.bits(1, 0) === 0.B(2))),
+        "fetch_word_regs_aligned"
+      )
+      DitDahE2Formal.assertActive(
+        !io.memory.request.valid |
+          (!io.memory.request.bits.write &
+            (io.memory.request.bits.mask === 0.U(4)) &
+            (io.memory.request.bits.size === 2.U(2)) &
+            (io.memory.request.bits.operation === 0.U(4)) &
+            (io.memory.request.bits.address.asBits.bits(1, 0) === 0.B(2))),
+        "fetch_mem_req_protocol"
+      )
+      DitDahE2Formal.assertActive(io.memory.response.ready === outstanding, "fetch_mem_resp_ready_eq_outstanding")
+      DitDahE2Formal.assertActive(!flush | !io.output.valid, "fetch_output_suppressed_on_flush")
+      DitDahE2Formal.assertActive(
+        !(io.output.valid & headFault) |
+          (io.output.bits.fault &
+            (io.output.bits.faultAddress === io.output.bits.pc) &
+            (io.output.bits.length === (if p.enableC then 2.U(3) else 4.U(3)))),
+        "fetch_head_fault_tval_pc"
+      )
+      if p.enableC then
+        DitDahE2Formal.assertActive(
+          !(io.output.valid & !headFault & crossing & tailFault) |
+            (io.output.bits.fault &
+              (io.output.bits.faultAddress === (io.output.bits.pc + 2.U(32)).asBits.bits(31, 0).asUInt) &
+              (io.output.bits.length === 4.U(3))),
+          "fetch_straddle_second_half_fault_tval"
+        )
+        DitDahE2Formal.assertActive(
+          !(io.output.valid & (io.output.bits.faultAddress.asBits.bit(1) =/= io.output.bits.pc.asBits.bit(1))) |
+            (io.output.bits.pc.asBits.bit(1) & (io.output.bits.length === 4.U(3)) & io.output.bits.fault),
+          "fetch_second_half_fault_implies_crossing"
+        )
+      DitDahE2Formal.assertActive(
+        !(io.output.valid & !headFault & !(crossing & tailFault)) | !io.output.bits.fault,
+        "fetch_clean_words_no_fault"
+      )
+      DitDahE2Formal.assertActive(
+        io.idle === (!held & !outstanding & !firstValid & !secondValid),
+        "fetch_idle_consistent"
+      )
+    }
+
+    DitDahE2Formal.cover(p.enableFormalLayers) {
+      DitDahE2Formal.coverActive(consume, "fetch_cover_output_transfer")
+      DitDahE2Formal.coverActive(io.output.valid & headFault, "fetch_cover_head_fault")
+      if p.enableC then
+        DitDahE2Formal.coverActive(
+          io.output.valid & !headFault & crossing & tailFault,
+          "fetch_cover_rvc_second_half_fault"
+        )
+        DitDahE2Formal.coverActive(
+          io.output.valid & !headFault & crossing & tailFault & (io.output.bits.pc === 0xfffffffeL.U(32)),
+          "fetch_cover_rvc_wraparound_fault"
+        )
+    }
